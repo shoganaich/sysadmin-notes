@@ -167,6 +167,14 @@ These sections will be added as the content is written:
 
 ---
 
+## AI Use
+
+I use AI tools in this repository and don't hide it. Commits made with AI say so and end with a `Co-authored-by` line naming the tool, and commits without that line are my own work.
+
+This marking starts with commit `8f298a6`, so earlier commits aren't labelled either way.
+
+---
+
 ## Disclaimer
 
 This repository is a personal knowledge base. All examples, procedures, and configurations have been sanitized and generalized to remove sensitive or proprietary information.
