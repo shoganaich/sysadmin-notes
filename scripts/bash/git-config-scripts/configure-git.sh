@@ -11,6 +11,7 @@ SSH_DIR="$HOME/.ssh"
 AUTH_KEY="$SSH_DIR/id_gitauth"
 SIGN_KEY="$SSH_DIR/id_gitsigh"
 SSH_CONFIG="$SSH_DIR/config"
+ALLOWED_SIGNERS="$SSH_DIR/allowed_signers"
 
 echo "==> Configuring Git"
 echo
@@ -43,7 +44,6 @@ fi
 
 # Setup SSH directory permissions
 
-mkdir -p "$SSH_DIR"
 chmod 700 "$SSH_DIR"
 
 chmod 600 "$AUTH_KEY"
@@ -59,11 +59,16 @@ echo "==> Configuring SSH"
 touch "$SSH_CONFIG"
 chmod 600 "$SSH_CONFIG"
 
-# Remove existing blocks managed by this script
-sed -i '/# BEGIN SYSADMIN-NOTES GIT CONFIG/,/# END SYSADMIN-NOTES GIT CONFIG/d' "$SSH_CONFIG"
+# Remove existing blocks managed by this script ($(...) also drops trailing blank lines)
+OTHER_SSH_CONFIG="$(sed '/# BEGIN SYSADMIN-NOTES GIT CONFIG/,/# END SYSADMIN-NOTES GIT CONFIG/d' "$SSH_CONFIG")"
 
-cat >> "$SSH_CONFIG" <<EOF
+# Write through the existing file, so a symlinked config stays a symlink
+{
+    if [[ -n "${OTHER_SSH_CONFIG//[[:space:]]/}" ]]; then
+        printf '%s\n\n' "$OTHER_SSH_CONFIG"
+    fi
 
+    cat <<EOF
 # BEGIN SYSADMIN-NOTES GIT CONFIG
 
 Host github.com
@@ -74,6 +79,7 @@ Host github.com
 
 # END SYSADMIN-NOTES GIT CONFIG
 EOF
+} > "$SSH_CONFIG"
 
 # Git identity
 
@@ -89,6 +95,19 @@ echo "==> Configuring SSH commit signing"
 git config --global gpg.format ssh
 git config --global user.signingkey "$SIGN_KEY.pub"
 git config --global commit.gpgsign true
+
+# Allow Git to verify SSH signatures. Existing entries are kept, so commits
+# signed with an older key can still be verified.
+SIGNER_ENTRY="$GIT_EMAIL namespaces=\"git\" $(cut -d' ' -f1,2 "$SIGN_KEY.pub")"
+
+touch "$ALLOWED_SIGNERS"
+chmod 644 "$ALLOWED_SIGNERS"
+
+if ! grep -qxF "$SIGNER_ENTRY" "$ALLOWED_SIGNERS"; then
+    echo "$SIGNER_ENTRY" >> "$ALLOWED_SIGNERS"
+fi
+
+git config --global gpg.ssh.allowedSignersFile "$ALLOWED_SIGNERS"
 
 # Configuring some useful Git defaults
 
@@ -117,6 +136,7 @@ echo "Commit signing:"
 git config --global gpg.format
 git config --global user.signingkey
 git config --global commit.gpgsign
+git config --global gpg.ssh.allowedSignersFile
 
 echo
 echo "SSH authentication:"

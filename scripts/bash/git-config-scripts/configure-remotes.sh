@@ -2,41 +2,49 @@
 
 set -euo pipefail
 
-# Run this from inside the sysadmin-notes repository.
+# Run this from inside the repository.
+# Switches origin from HTTPS to SSH. Changes nothing else.
+
 if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    echo "ERROR: Not inside a Git repository. cd into sysadmin-notes first."
+    echo "ERROR: Not inside a Git repository. cd into one first."
     exit 1
 fi
 
-GITHUB_REMOTE="git@github.com:shoganaich/sysadmin-notes.git"
-
-echo "Configuring Git remotes..."
-
-# Remove existing remotes if present (github, gitlab and forgejo are old remote names no longer used)
-git remote remove origin 2>/dev/null || true
-git remote remove github 2>/dev/null || true
-git remote remove gitlab 2>/dev/null || true
-git remote remove forgejo 2>/dev/null || true
-
-# Add remote
-git remote add origin "$GITHUB_REMOTE"
-
-# Removing the remote also removes main's upstream, so set it again
-echo "Fetching origin..."
-git fetch origin
-
-if git show-ref --verify --quiet refs/heads/main && git show-ref --verify --quiet refs/remotes/origin/main; then
-    git branch --set-upstream-to=origin/main main
-else
-    echo "WARNING: main or origin/main not found, upstream not set."
+if ! OLD_URL="$(git remote get-url origin 2>/dev/null)"; then
+    echo "ERROR: This repository has no origin remote."
+    exit 1
 fi
 
+if [[ "$OLD_URL" =~ ^(git@|ssh://) ]]; then
+    echo "origin already uses SSH:"
+    echo "  $OLD_URL"
+    exit 0
+fi
+
+# Matches https://host/path and https://user@host/path, with or without .git
+if [[ ! "$OLD_URL" =~ ^https?://([^@/]+@)?([^/:]+)(:[0-9]+)?/(.+)$ ]]; then
+    echo "ERROR: Unrecognized origin URL:"
+    echo "  $OLD_URL"
+    exit 1
+fi
+
+NEW_URL="git@${BASH_REMATCH[2]}:${BASH_REMATCH[4]%.git}.git"
+
+# Test the new URL first, so a failure leaves origin as it was
+echo "Testing $NEW_URL..."
+
+if ! git ls-remote "$NEW_URL" >/dev/null; then
+    echo "ERROR: Could not reach the repository over SSH. origin was not changed."
+    echo "Check that your SSH key is set up for this host."
+    exit 1
+fi
+
+git remote set-url origin "$NEW_URL"
+
 echo
-echo "Remotes configured:"
-git remote -v
+echo "origin switched to SSH:"
+echo "  Before: $OLD_URL"
+echo "  After:  $NEW_URL"
 
 echo
 echo "Done."
-echo
-echo "Push to GitHub:"
-echo "  git push origin main"

@@ -54,7 +54,7 @@ Step-by-step procedures written for real support work, with safety checks and es
 | [Service Manager](scripts/powershell/service-manager/) | PowerShell | Check, start, stop, or restart a service across many computers using number ranges like `070-085` |
 | [Shift Log](scripts/powershell/shift-log/) | PowerShell + Batch | Terminal editor for shift reports: planned work, timestamped entries, carry-over of open items to the next shift, and a report ready to copy into a handover |
 | [GPS Locator](scripts/powershell/gps-locator/) | PowerShell + Batch | Reads the latest NMEA fix from a remote computer's GPS log and opens it in Google Maps |
-| [Git Config Scripts](scripts/bash/git-config-scripts/) | Bash | Sets up Git identity, SSH authentication, SSH commit signing, and remotes on my Linux machines |
+| [Git Config Scripts](scripts/bash/git-config-scripts/) | Bash | Sets up Git identity, SSH authentication, and SSH commit signing on my Linux machines, and switches a repository's `origin` to SSH |
 
 ---
 
