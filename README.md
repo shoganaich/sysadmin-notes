@@ -37,6 +37,7 @@ Step-by-step procedures written for real support work, with safety checks and es
 | [Windows UEFI Boot Recovery](windows/procedures/winre-uefi-recovery.md) | Windows no longer starts on a UEFI/GPT machine |
 | [UEFI Boot Recovery: Advanced Troubleshooting](windows/procedures/winre-uefi-advanced-troubleshooting.md) | The standard boot recovery didn't fix it |
 | [Windows PC Cleanup and Optimization](windows/procedures/windows-cleanup.md) | A workstation is low on disk space or needs maintenance |
+| [Remote Explorer Restart and Event Investigation](windows/procedures/remote-explorer-restart.md) | A desktop session is hung or you need to review remote Windows event logs |
 
 ### Windows reference
 

@@ -7,6 +7,7 @@ This folder contains practical, repeatable procedures for Windows troubleshootin
 ### Maintenance and cleanup
 
 - [Windows PC Cleanup and Optimization Procedure](./windows-cleanup.md)
+- [Remote Explorer Restart and Event Investigation](./remote-explorer-restart.md)
 
 ### Recovery and startup repair
 
