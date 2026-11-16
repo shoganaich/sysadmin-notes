@@ -15,6 +15,7 @@ Notes, commands, procedures, and reference material for supporting Windows works
 - [Windows UEFI Boot Recovery](procedures/winre-uefi-recovery.md)
 - [Windows UEFI Boot Recovery: Advanced Troubleshooting](procedures/winre-uefi-advanced-troubleshooting.md)
 - [Windows PC Cleanup and Optimization](procedures/windows-cleanup.md)
+- [Remote Explorer Restart and Event Investigation](procedures/remote-explorer-restart.md)
 
 ### Related scripts
 
