@@ -96,6 +96,16 @@ Then, for each new VM:
 - This runs whatever is on `main` at the time, as root. For a fixed version, put a commit hash in place of `refs/heads/main`.
 - Through a pipe the script can't ask you to paste the key, because its input is the script itself. Always pass the key as the argument, as the function does.
 
+#### From inside the VM
+
+If you're already logged in to the VM, run the script from there, with your public key between the quotes. On the PC, `cat ~/.ssh/id_serveracess.pub` prints it to copy:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/shoganaich/sysadmin-notes/refs/heads/main/scripts/bash/ssh-config-scripts/configure-ssh-server.sh | sudo bash -s -- 'ssh-ed25519 AAAA... your-key-comment'
+```
+
+Keep that session open, and check the key from the PC in a new terminal, as in step 3 above, before you log out.
+
 #### By hand
 
 Copy the script and the public key over while the VM still accepts passwords, then run it as root:
