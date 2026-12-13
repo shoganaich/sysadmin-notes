@@ -74,7 +74,8 @@ sysadmin-notes/
 │   └── procedures/
 │       ├── windows-cleanup.md
 │       ├── winre-uefi-recovery.md
-│       └── winre-uefi-advanced-troubleshooting.md
+│       ├── winre-uefi-advanced-troubleshooting.md
+│       └── remote-explorer-restart.md
 └── scripts/
     ├── powershell/
     │   ├── servicedesk-toolkit/
