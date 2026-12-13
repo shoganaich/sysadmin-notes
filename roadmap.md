@@ -182,7 +182,7 @@ Most organizations now run hybrid: on-premises AD synced to Entra ID, with devic
 - [ ] Permissions: `chmod`, `chown`, `umask`
 - [ ] Networking: `ip addr`, `ip route`, `ss -tulpn`
 - [ ] Package management (`apt`/`dnf`) and updates
-- [ ] SSH: keys, config, hardening
+- [x] SSH: keys, config, hardening
 - [x] Bash scripting with `set -euo pipefail`
 
 **Evidence:** [Git config scripts](scripts/bash/git-config-scripts/), [SSH config scripts](scripts/bash/ssh-config-scripts/)

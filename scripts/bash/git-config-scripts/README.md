@@ -116,4 +116,5 @@ git push github main && git push forgejo main
 ## Notes
 
 - The SSH config block covers `github.com` and my Forgejo server `git.wyrmnet.link`, which uses SSH on port `222`. Both use the same authentication key.
+- The [SSH config scripts](../ssh-config-scripts/) add a second block to `~/.ssh/config` for my server access key. That block leaves out `github.com` and `git.wyrmnet.link`, so the two don't clash, and either script can be run again without touching the other's block.
 - `configure-git.sh` contains my own name and email. Change the variables at the top of the script before using it for another account.
