@@ -1,0 +1,642 @@
+#!/usr/bin/env bash
+
+# gitd: an interactive front end for git that works on all of a repository's remotes at once.
+#
+#   gitd              open the interactive menu (needs fzf)
+#   gitd push         show what will be pushed, ask, then push to every remote in parallel
+#   gitd fetch        fetch from every remote in parallel
+#   gitd pull         fetch from every remote in parallel, then pull from the upstream
+#   gitd status       git status, plus how the current branch compares with each remote
+#   gitd remotes      list the remotes gitd uses
+#
+# Anything else goes straight to git: gitd commit -m "..." is git commit -m "...".
+# Naming a remote also goes straight to git: gitd push origin main only pushes to origin.
+#
+# Per-repository settings (optional):
+#   git config dual.remotes "origin forgejo"   remotes to use (default: all)
+#   git config dual.primary origin             remote that gets -u/--set-upstream (default: origin)
+
+set -uo pipefail
+shopt -s extglob
+
+VERSION="2.0.0"
+SELF="$(realpath "${BASH_SOURCE[0]}")"
+
+# Colours on a terminal, or when the menu's preview pane asks for them. NO_COLOR turns them off.
+if [[ ( -t 1 || -n "${GITD_COLOR:-}" ) && -z "${NO_COLOR:-}" ]]; then
+    BOLD=$'\e[1m'; DIM=$'\e[2m'; RED=$'\e[31m'; GREEN=$'\e[32m'; YELLOW=$'\e[33m'
+    BLUE=$'\e[34m'; MAGENTA=$'\e[35m'; CYAN=$'\e[36m'; RESET=$'\e[0m'
+else
+    BOLD=""; DIM=""; RED=""; GREEN=""; YELLOW=""; BLUE=""; MAGENTA=""; CYAN=""; RESET=""
+fi
+GIT_COLOR="$([[ -n "$RESET" ]] && echo always || echo never)"
+
+die() {
+    echo "${RED}gitd: $*${RESET}" >&2
+    exit 1
+}
+
+usage() {
+    cat <<EOF
+${BOLD}gitd${RESET} $VERSION: an interactive front end for git that works on all remotes at once
+
+${BOLD}Usage:${RESET} gitd [command] [args]
+
+  ${BOLD}(nothing)${RESET}       Open the interactive menu
+  ${BOLD}push${RESET} [args]     Show what will be pushed, ask, then push to every remote in parallel
+                  (-y or --yes skips the question)
+  ${BOLD}fetch${RESET} [args]    Fetch from every remote in parallel
+  ${BOLD}pull${RESET} [args]     Fetch from every remote in parallel, then pull from the upstream
+  ${BOLD}status${RESET} [args]   git status, plus the current branch compared with each remote
+  ${BOLD}remotes${RESET}         List the remotes gitd uses
+  ${BOLD}help${RESET}            Show this help
+
+Any other command is passed to git unchanged.
+Naming a remote (gitd push origin main) also goes to git unchanged, so only that remote is used.
+EOF
+}
+
+require_repo() {
+    git rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "not inside a Git repository"
+}
+
+is_remote() {
+    git remote | grep -qxF -- "$1"
+}
+
+current_branch() {
+    git symbolic-ref --quiet --short HEAD
+}
+
+rule() {
+    printf '%s%s%s\n' "$DIM" "════════════════════════════════════════════════════════════════" "$RESET"
+}
+
+confirm() {
+    local answer
+    read -r -p "${BOLD}${1:-Do you want to continue?}${RESET} [Y/n] " answer
+    [[ -z "$answer" || "$answer" =~ ^[Yy] ]]
+}
+
+# Fill REMOTES (primary first) and PRIMARY
+load_remotes() {
+    local configured r
+    configured="$(git config --get dual.remotes || true)"
+
+    if [[ -n "$configured" ]]; then
+        read -ra REMOTES <<<"$configured"
+        for r in "${REMOTES[@]}"; do
+            is_remote "$r" || die "dual.remotes lists '$r', which is not a remote of this repository"
+        done
+    else
+        mapfile -t REMOTES < <(git remote)
+    fi
+
+    [[ ${#REMOTES[@]} -gt 0 ]] || die "this repository has no remotes"
+
+    PRIMARY="$(git config --get dual.primary || true)"
+    if [[ -z "$PRIMARY" ]]; then
+        if is_remote origin; then PRIMARY="origin"; else PRIMARY="${REMOTES[0]}"; fi
+    fi
+
+    # List the primary remote first, unless dual.remotes sets the order
+    if [[ -z "$configured" ]]; then
+        local -a ordered=("$PRIMARY")
+        for r in "${REMOTES[@]}"; do
+            [[ "$r" == "$PRIMARY" ]] || ordered+=("$r")
+        done
+        REMOTES=("${ordered[@]}")
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# Running one git command on every remote at the same time
+# ---------------------------------------------------------------------------
+
+# Microseconds to "1.2s"
+fmt_elapsed() {
+    local ms=$(( $1 / 1000 ))
+    printf '%d.%ds' $(( ms / 1000 )) $(( ms % 1000 / 100 ))
+}
+
+now_us() {
+    echo "${EPOCHREALTIME/./}"
+}
+
+#   run_parallel <verb> <function>
+# <function> gets a remote name and prints the git arguments to run, one per line.
+# On a terminal each remote gets a live row with a spinner. Returns 1 if any remote failed.
+run_parallel() {
+    local verb="$1" build="$2"
+    local tmp remote i failed=0 running=${#REMOTES[@]} frame=0 first=1 live=0
+    local -A pid=() start=() status=() took=()
+    local frames=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏)
+
+    local eol=""
+    [[ -t 1 ]] && { live=1; eol=$'\e[K'; }
+    tmp="$(mktemp -d)"
+
+    trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$tmp"; printf "\e[?25h\n"; exit 130' INT TERM
+
+    echo "${BOLD}${BLUE}gitd${RESET} ${BOLD}$verb${RESET} ${DIM}→ ${REMOTES[*]}${RESET}"
+    rule
+
+    for remote in "${REMOTES[@]}"; do
+        local -a cmd=()
+        mapfile -t cmd < <("$build" "$remote")
+        git "${cmd[@]}" >"$tmp/$remote" 2>&1 &
+        pid[$remote]=$!
+        start[$remote]="$(now_us)"
+    done
+
+    print_row() {
+        local r="$1" s="${status[$1]:-}"
+        if [[ -z "$s" ]]; then
+            printf '  %s%s%s %-12s %s%sing…%s %s%s\n' "$CYAN" "${frames[frame % 10]}" "$RESET" "$r" \
+                "$DIM" "$verb" "$RESET" "$(fmt_elapsed $(( $(now_us) - ${start[$r]} )))" "$eol"
+        elif [[ "$s" -eq 0 ]]; then
+            printf '  %s✔%s %-12s %sdone%s     %s%s\n' "$GREEN" "$RESET" "$r" "$GREEN" "$RESET" "${took[$r]}" "$eol"
+        else
+            printf '  %s✘%s %-12s %sfailed%s   %s%s\n' "$RED" "$RESET" "$r" "$RED" "$RESET" "${took[$r]}" "$eol"
+        fi
+    }
+
+    (( live )) && printf '\e[?25l'
+
+    while :; do
+        for remote in "${REMOTES[@]}"; do
+            if [[ -z "${status[$remote]:-}" ]] && ! kill -0 "${pid[$remote]}" 2>/dev/null; then
+                wait "${pid[$remote]}"
+                status[$remote]=$?
+                took[$remote]="$(fmt_elapsed $(( $(now_us) - ${start[$remote]} )))"
+                running=$((running - 1))
+                [[ "${status[$remote]}" -eq 0 ]] || failed=$((failed + 1))
+                (( live )) || print_row "$remote"
+            fi
+        done
+
+        if (( live )); then
+            (( first )) || printf '\e[%dA' "${#REMOTES[@]}"
+            first=0
+            for remote in "${REMOTES[@]}"; do print_row "$remote"; done
+        fi
+
+        (( running == 0 )) && break
+        sleep 0.08
+        frame=$((frame + 1))
+    done
+
+    (( live )) && printf '\e[?25h'
+    trap - INT TERM
+
+    # Git's own output, per remote
+    for remote in "${REMOTES[@]}"; do
+        if [[ -s "$tmp/$remote" ]]; then
+            echo
+            echo "  ${BOLD}$remote${RESET}"
+            sed "s/^/    ${DIM}/; s/\$/${RESET}/" "$tmp/$remote"
+        fi
+    done
+    rm -rf "$tmp"
+
+    rule
+    if [[ $failed -eq 0 ]]; then
+        echo "${GREEN}${BOLD}✔ All ${#REMOTES[@]} remotes succeeded.${RESET}"
+    else
+        echo "${RED}${BOLD}✘ $failed of ${#REMOTES[@]} remotes failed.${RESET}"
+    fi
+
+    return $((failed > 0))
+}
+
+# ---------------------------------------------------------------------------
+# Comparing the current branch with each remote
+# ---------------------------------------------------------------------------
+
+# Prints "<ahead> <behind>" for the branch against remote/branch, or "missing"
+compare_remote() {
+    local branch="$1" remote="$2" ref="refs/remotes/$2/$1" counts
+    git show-ref --verify --quiet "$ref" || { echo missing; return; }
+    counts="$(git rev-list --left-right --count "$branch...$ref")"
+    echo "${counts%%$'\t'*} ${counts##*$'\t'}"
+}
+
+show_sync() {
+    local branch remote ahead behind
+    branch="$(current_branch)" || {
+        echo "${DIM}Detached HEAD: no branch to compare with the remotes.${RESET}"
+        return 0
+    }
+
+    echo "${BOLD}$branch on each remote${RESET} ${DIM}(as of the last fetch)${RESET}"
+    for remote in "${REMOTES[@]}"; do
+        read -r ahead behind <<<"$(compare_remote "$branch" "$remote")"
+        if [[ "$ahead" == "missing" ]]; then
+            printf '  %s●%s %-12s %s\n' "$DIM" "$RESET" "$remote" "${DIM}not on this remote yet${RESET}"
+        elif [[ $ahead -eq 0 && $behind -eq 0 ]]; then
+            printf '  %s✔%s %-12s %s\n' "$GREEN" "$RESET" "$remote" "${GREEN}up to date${RESET}"
+        elif [[ $behind -eq 0 ]]; then
+            printf '  %s↑%s %-12s %s\n' "$YELLOW" "$RESET" "$remote" "${YELLOW}$ahead to push${RESET}"
+        elif [[ $ahead -eq 0 ]]; then
+            printf '  %s↓%s %-12s %s\n' "$CYAN" "$RESET" "$remote" "${CYAN}$behind to pull${RESET}"
+        else
+            printf '  %s⇅%s %-12s %s\n' "$RED" "$RESET" "$remote" "${RED}diverged: $ahead to push, $behind to pull${RESET}"
+        fi
+    done
+}
+
+# One line for the menu header: "origin ✔  forgejo ↑2"
+sync_line() {
+    local branch remote ahead behind out=""
+    branch="$(current_branch)" || { echo "${DIM}detached HEAD${RESET}"; return; }
+    for remote in "${REMOTES[@]}"; do
+        read -r ahead behind <<<"$(compare_remote "$branch" "$remote")"
+        if [[ "$ahead" == "missing" ]]; then
+            out+="$remote ${DIM}new${RESET}   "
+        elif [[ $ahead -eq 0 && $behind -eq 0 ]]; then
+            out+="$remote ${GREEN}✔${RESET}   "
+        else
+            local s=""
+            [[ $ahead -gt 0 ]] && s+="${YELLOW}↑$ahead${RESET}"
+            [[ $behind -gt 0 ]] && s+="${CYAN}↓$behind${RESET}"
+            out+="$remote $s   "
+        fi
+    done
+    echo "$out"
+}
+
+# The nala-style table of what a plain push of the current branch will do.
+# Returns 1 if there is nothing to push.
+push_plan() {
+    local branch remote ahead behind old new state change any=0 ref
+    local -a known=()
+    branch="$(current_branch)" || return 2
+    new="$(git rev-parse --short "$branch")"
+
+    echo "${BOLD}Pushing ${MAGENTA}$branch${RESET}${BOLD} to ${#REMOTES[@]} remotes${RESET} ${DIM}(as of the last fetch)${RESET}"
+    rule
+    printf "  ${BOLD}%-12s %-30s %s${RESET}\n" "Remote:" "State:" "Change:"
+    rule
+
+    for remote in "${REMOTES[@]}"; do
+        ref="refs/remotes/$remote/$branch"
+        read -r ahead behind <<<"$(compare_remote "$branch" "$remote")"
+        if [[ "$ahead" == "missing" ]]; then
+            state="${YELLOW}new branch${RESET}"
+            change="${GREEN}$new${RESET}"
+            any=1
+        else
+            known+=("$ref")
+            old="$(git rev-parse --short "$ref")"
+            if [[ $ahead -eq 0 && $behind -eq 0 ]]; then
+                state="${GREEN}up to date${RESET}"; change="${DIM}—${RESET}"
+            elif [[ $behind -eq 0 ]]; then
+                state="${YELLOW}$ahead to push${RESET}"; change="${DIM}$old${RESET} → ${GREEN}$new${RESET}"; any=1
+            elif [[ $ahead -eq 0 ]]; then
+                state="${CYAN}behind by $behind, nothing to push${RESET}"; change="${DIM}—${RESET}"
+            else
+                state="${RED}diverged, will be rejected${RESET}"; change="${DIM}pull first${RESET}"; any=1
+            fi
+        fi
+        # Pad by the visible width, since the colour codes take up space
+        local plain="${state//$'\e'\[+([0-9;])m/}"
+        printf '  %-12s %s%*s %s\n' "$remote" "$state" $(( 30 - ${#plain} )) "" "$change"
+    done
+    rule
+
+    local commits
+    if [[ ${#known[@]} -gt 0 ]]; then
+        commits="$(git log --color="$GIT_COLOR" --format="%C(yellow)%h%C(reset) %s %C(dim)(%ar)%C(reset)" -n 10 "$branch" --not "${known[@]}")"
+    else
+        commits="$(git log --color="$GIT_COLOR" --format="%C(yellow)%h%C(reset) %s %C(dim)(%ar)%C(reset)" -n 10 "$branch")"
+    fi
+
+    if [[ -n "$commits" ]]; then
+        echo "${BOLD}Commits${RESET}"
+        sed 's/^/  /' <<<"$commits"
+        rule
+    fi
+
+    return $((any == 0))
+}
+
+# ---------------------------------------------------------------------------
+# push / fetch / pull / status / remotes
+# ---------------------------------------------------------------------------
+
+PUSH_ARGS=()
+PUSH_ARGS_NO_UPSTREAM=()
+
+build_push() {
+    local remote="$1" arg
+    printf '%s\n' push "$remote"
+    if [[ "$remote" == "$PRIMARY" ]]; then
+        for arg in "${PUSH_ARGS[@]}"; do printf '%s\n' "$arg"; done
+    else
+        for arg in "${PUSH_ARGS_NO_UPSTREAM[@]}"; do printf '%s\n' "$arg"; done
+    fi
+}
+
+cmd_push() {
+    require_repo
+    if [[ $# -gt 0 && "$1" != -* ]] && is_remote "$1"; then
+        exec git push "$@"
+    fi
+
+    local arg yes=0 custom=0
+    local -a args=()
+    for arg in "$@"; do
+        case "$arg" in
+            --all|--mirror|--repo=*) exec git push "$@" ;;
+            -y|--yes) yes=1; continue ;;
+            --tags|--delete|-d|--follow-tags) custom=1 ;;
+            -*) ;;
+            *) custom=1 ;;
+        esac
+        args+=("$arg")
+    done
+
+    load_remotes
+    PUSH_ARGS=("${args[@]}")
+    PUSH_ARGS_NO_UPSTREAM=()
+    # Only the primary remote becomes the upstream, so -u doesn't end up on whichever push finishes last
+    for arg in "${args[@]}"; do
+        [[ "$arg" == "-u" || "$arg" == "--set-upstream" ]] || PUSH_ARGS_NO_UPSTREAM+=("$arg")
+    done
+
+    if [[ $yes -eq 0 && -t 0 && -t 1 ]]; then
+        if [[ $custom -eq 0 ]] && current_branch >/dev/null; then
+            if ! push_plan; then
+                echo "${GREEN}Nothing to push.${RESET} ${DIM}Fetch first if the remotes may have changed.${RESET}"
+                return 0
+            fi
+        else
+            echo "${BOLD}On each remote, gitd will run:${RESET}"
+            for arg in "${REMOTES[@]}"; do
+                echo "  git $(build_push "$arg" | tr '\n' ' ')"
+            done
+            rule
+        fi
+        confirm || { echo "Abort."; return 1; }
+        echo
+    fi
+
+    run_parallel push build_push
+}
+
+FETCH_ARGS=()
+
+build_fetch() {
+    local arg
+    # Parallel fetches would overwrite each other's FETCH_HEAD
+    printf '%s\n' fetch --no-write-fetch-head "$1"
+    for arg in "${FETCH_ARGS[@]}"; do printf '%s\n' "$arg"; done
+}
+
+cmd_fetch() {
+    require_repo
+    if [[ $# -gt 0 && "$1" != -* ]] && is_remote "$1"; then
+        exec git fetch "$@"
+    fi
+    local arg
+    for arg in "$@"; do
+        case "$arg" in
+            --all|--multiple) exec git fetch "$@" ;;
+        esac
+    done
+
+    load_remotes
+    FETCH_ARGS=("$@")
+    run_parallel fetch build_fetch
+}
+
+cmd_pull() {
+    require_repo
+    if [[ $# -gt 0 && "$1" != -* ]] && is_remote "$1"; then
+        exec git pull "$@"
+    fi
+
+    load_remotes
+    FETCH_ARGS=()
+    run_parallel fetch build_fetch || echo "${YELLOW}Continuing with the pull from the upstream.${RESET}"
+
+    echo
+    echo "${BOLD}${BLUE}gitd${RESET} ${BOLD}pull${RESET} ${DIM}→ upstream${RESET}"
+    rule
+    git pull "$@" || return $?
+    rule
+    show_sync
+}
+
+cmd_status() {
+    require_repo
+    git status "$@" || return $?
+    load_remotes
+    echo
+    show_sync
+}
+
+cmd_remotes() {
+    require_repo
+    load_remotes
+    local remote mark
+    for remote in "${REMOTES[@]}"; do
+        mark=""
+        [[ "$remote" == "$PRIMARY" ]] && mark=" ${DIM}(primary)${RESET}"
+        printf '  %-12s %s%s\n' "$remote" "$(git remote get-url --push "$remote")" "$mark"
+    done
+}
+
+# ---------------------------------------------------------------------------
+# Interactive menu
+# ---------------------------------------------------------------------------
+
+FZF_COMMON=(--ansi --layout=reverse --border=rounded --height=90% --info=inline-right
+            --pointer=❯ --marker=✚ --color=label:bold,header:dim)
+
+pause() {
+    echo
+    read -rsn1 -p "${DIM}Press any key to go back to the menu…${RESET}"
+    echo
+}
+
+# Pick changed files (with their diff beside them), stage them, write a message, commit, offer to push
+ui_commit() {
+    local -a entries=() picked=()
+    local entry code path line msg
+
+    # -z keeps odd file names intact. Renames come as "R  new\0old".
+    while IFS= read -r -d '' entry; do
+        code="${entry:0:2}"
+        path="${entry:3}"
+        [[ "$code" == R* || "$code" == C* ]] && IFS= read -r -d '' _
+        entries+=("$code"$'\t'"$path")
+    done < <(git status --porcelain=v1 -z --untracked-files=all)
+
+    if [[ ${#entries[@]} -eq 0 ]]; then
+        echo "${GREEN}Nothing to commit, the working tree is clean.${RESET}"
+        return 0
+    fi
+
+    mapfile -t picked < <(
+        for line in "${entries[@]}"; do
+            code="${line%%$'\t'*}"
+            case "$code" in
+                "??") printf '%s??%s\t%s\n' "$MAGENTA" "$RESET" "${line#*$'\t'}" ;;
+                ?" ") printf '%s%s%s\t%s\n' "$GREEN" "$code" "$RESET" "${line#*$'\t'}" ;;
+                *)    printf '%s%s%s\t%s\n' "$YELLOW" "$code" "$RESET" "${line#*$'\t'}" ;;
+            esac
+        done | fzf "${FZF_COMMON[@]}" --multi --delimiter=$'\t' \
+            --border-label=" Stage files " \
+            --header=$'TAB select   ENTER stage the selected files (or the one under the cursor)\nCTRL-A select all   ESC cancel\n\nGreen: already staged   Yellow: changed   Magenta: new' \
+            --bind=ctrl-a:select-all \
+            --preview-window=right,60%,border-left \
+            --preview='if git ls-files --error-unmatch -- {2} >/dev/null 2>&1; then git diff --color=always HEAD -- {2}; else echo "New file:"; echo; head -200 -- {2}; fi' |
+        cut -f2-
+    )
+
+    if [[ ${#picked[@]} -eq 0 ]]; then
+        echo "Cancelled."
+        return 0
+    fi
+
+    git add -A -- "${picked[@]}" || return 1
+
+    echo "${BOLD}Staged for this commit${RESET}"
+    rule
+    git -c color.diff=always diff --cached --stat | sed 's/^/  /'
+    rule
+
+    read -e -r -p "${BOLD}Commit message${RESET} (empty to cancel): " msg
+    if [[ -z "$msg" ]]; then
+        echo "Cancelled. The files stay staged."
+        return 0
+    fi
+
+    git commit -m "$msg" || return 1
+    echo
+    # The push summary asks before pushing, so no separate question here
+    cmd_push
+}
+
+ui_branch() {
+    local choice name
+    choice="$(
+        {
+            printf '%s＋ new branch%s\n' "$GREEN" "$RESET"
+            git branch --color=always --format='%(if)%(HEAD)%(then)%(color:green)* %(else)  %(end)%(refname:short)%(color:reset)'
+        } | fzf "${FZF_COMMON[@]}" --border-label=" Switch branch " \
+            --header=$'ENTER switch   ESC cancel' \
+            --preview-window=right,60%,border-left \
+            --preview='b={}; b=${b#\* }; b=${b#  }; [ "$b" = "＋ new branch" ] && echo "Create a branch from the current commit" || git log --oneline --graph --color=always -30 "$b"'
+    )" || { echo "Cancelled."; return 0; }
+
+    name="${choice#\* }"; name="${name#  }"
+
+    if [[ "$name" == "＋ new branch" ]]; then
+        read -e -r -p "${BOLD}New branch name${RESET} (empty to cancel): " name
+        [[ -n "$name" ]] || { echo "Cancelled."; return 0; }
+        git switch -c "$name"
+    else
+        git switch "$name"
+    fi
+}
+
+ui_log() {
+    git log --color=always --format='%C(yellow)%h%C(reset) %C(dim)%ad%C(reset) %s %C(auto)%d%C(reset)' --date=short |
+        fzf "${FZF_COMMON[@]}" --no-sort --border-label=" History " \
+            --header=$'ENTER open in the pager   ESC back to the menu' \
+            --preview-window=right,60%,border-left \
+            --preview='git show --color=always --stat --patch {1}' \
+            --bind='enter:execute(git show {1})' >/dev/null || true
+}
+
+# The preview pane next to the menu
+menu_preview() {
+    require_repo
+    load_remotes
+    case "$1" in
+        commit) git -c color.status=always status --short; [[ -n "$(git status --porcelain)" ]] || echo "${GREEN}Working tree clean.${RESET}" ;;
+        push)   push_plan || echo "${GREEN}Nothing to push.${RESET}" ;;
+        pull|fetch) show_sync ;;
+        status) git -c color.status=always status; echo; show_sync ;;
+        branch) git branch -vv --color=always ;;
+        log)    git log --oneline --graph --decorate --color=always -40 ;;
+        remotes) cmd_remotes ;;
+        quit)   echo "Bye." ;;
+    esac
+}
+
+menu_header() {
+    local top branch changes
+    top="$(basename "$(git rev-parse --show-toplevel)")"
+    branch="$(current_branch || echo "detached HEAD")"
+    changes="$(git status --porcelain | wc -l)"
+    printf '%s%s%s on %s%s%s   %s%s changed file(s)%s\n%s' \
+        "$BOLD" "$top" "$RESET" "$MAGENTA" "$branch" "$RESET" "$DIM" "$changes" "$RESET" "$(sync_line)"
+}
+
+ui_menu() {
+    require_repo
+    command -v fzf >/dev/null || die "the interactive menu needs fzf. Install it, or use gitd push/pull/fetch/status."
+    [[ -t 0 && -t 1 ]] || die "the interactive menu needs a terminal."
+    load_remotes
+
+    # Ctrl-C stops the running action, not the menu
+    trap ':' INT
+
+    local choice key
+    while :; do
+        choice="$(
+            printf '%s\t%s\n' \
+                commit  "✎  Stage & commit" \
+                push    "⇡  Push to all remotes" \
+                pull    "⇣  Pull (fetch all, then pull)" \
+                fetch   "⟳  Fetch all remotes" \
+                status  "≡  Status" \
+                branch  "⎇  Switch branch" \
+                log     "☰  Browse history" \
+                remotes "⇄  Remotes" \
+                quit    "✕  Quit" |
+            GITD_COLOR=1 fzf "${FZF_COMMON[@]}" --no-multi --delimiter=$'\t' --with-nth=2 \
+                --border-label=" gitd " --header="$(menu_header)" --header-first \
+                --no-input --bind='q:abort,j:down,k:up' \
+                --preview-window=right,62%,border-left \
+                --preview="GITD_COLOR=1 '$SELF' __preview {1}"
+        )" || break
+
+        key="${choice%%$'\t'*}"
+        [[ "$key" == "quit" ]] && break
+
+        clear
+        (
+            trap - INT
+            case "$key" in
+                commit)  ui_commit ;;
+                push)    cmd_push ;;
+                pull)    cmd_pull ;;
+                fetch)   cmd_fetch ;;
+                status)  cmd_status ;;
+                branch)  ui_branch ;;
+                log)     ui_log; exit 0 ;;
+                remotes) cmd_remotes ;;
+            esac
+        )
+        [[ "$key" == "log" ]] || pause
+    done
+
+    trap - INT
+}
+
+case "${1:-}" in
+    "")       ui_menu ;;
+    help|-h|--help) usage ;;
+    --version|version) echo "gitd $VERSION ($(git --version))" ;;
+    push)     shift; cmd_push "$@" ;;
+    fetch)    shift; cmd_fetch "$@" ;;
+    pull)     shift; cmd_pull "$@" ;;
+    status)   shift; cmd_status "$@" ;;
+    remotes)  shift; cmd_remotes ;;
+    __preview) shift; menu_preview "$@" ;;
+    *)        exec git "$@" ;;
+esac
