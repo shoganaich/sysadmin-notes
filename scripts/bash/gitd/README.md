@@ -8,6 +8,9 @@ An interactive front end for git, the way nala is a front end for apt.
 
 - Opens a menu with a live preview of each action, and a header that shows where each remote stands
 - Stages files with their diff beside them, commits, and pushes in one flow
+- Builds commit messages in the conventional commits style: type, scope, summary, and an optional body
+- Walks you through merge and rebase conflicts file by file, and continues or aborts the operation
+- Clones a repository over SSH and adds the Forgejo mirror in one step
 - Shows a summary of what each remote will get before pushing, and asks first
 - Pushes, fetches, and pulls on every remote in parallel, with a live row per remote
 - Finds and fixes remotes that are out of sync, including diverged ones and missing tags
@@ -55,11 +58,14 @@ Remove it with:
 
 Run `gitd` with no arguments inside a repository.
 
-The header shows the repository, the branch, the number of changed files, and where each remote stands: `✔` up to date, `↑` commits to push, `↓` commits to pull. The pane on the right previews the highlighted action.
+The header shows the repository, the branch, the number of changed files, and where each remote stands: `✔` up to date, `↑` commits to push, `↓` commits to pull. While a merge or rebase is stopped on conflicts, it also shows a red warning. The pane on the right previews the highlighted action.
+
+Run outside a repository, `gitd` opens a smaller menu with [Clone & set up](#clone--set-up).
 
 | Action | What it does |
 |---|---|
-| Stage & commit | Pick files with their diff beside them, write a message, commit, then go to the push summary |
+| Resolve conflicts | Only shown while a merge, rebase, cherry-pick, or revert is stopped on conflicts. See [Conflicts](#conflicts) |
+| Stage & commit | Pick files with their diff beside them, build the message with the [commit message helper](#commit-messages), commit, then go to the push summary |
 | Push to all remotes | Show the push summary, ask, then push to every remote at once |
 | Pull | Fetch every remote at once, then pull from the upstream |
 | Fetch all remotes | Fetch every remote at once |
@@ -69,7 +75,7 @@ The header shows the repository, the branch, the number of changed files, and wh
 | Switch branch | Pick a branch with its history beside it, or create one |
 | Tags… | Create, browse, push, or delete tags |
 | Browse history | Scroll through commits with each one's diff beside it. `ENTER` opens it in the pager |
-| Remotes | List the remotes and which one is primary |
+| Remotes | List the remotes and which one is primary, then offer the remote setup (`origin` over SSH, add the Forgejo mirror) |
 
 ### Keys
 
@@ -142,6 +148,84 @@ Amend and Undo the last commit warn you if the commit is already on a remote, be
 | Push tags to all remotes | Shows which tags each remote is missing, then pushes them |
 | Delete a tag | Deletes it here and on every remote that has it, after asking |
 
+## Commit messages
+
+When you commit from the menu, `gitd` builds the message in the [conventional commits](https://www.conventionalcommits.org/) style that this repository uses:
+
+1. **Type**: pick `feat`, `fix`, `docs`, `refactor`, `chore`, and so on from a list with a short description of each. The preview shows earlier commits of that type. `none` writes a plain message instead.
+2. **Scope**: pick one, or type a new one. The list starts with the folders of the staged files, then the scopes used before in this repository, most used first. `(no scope)` leaves it out.
+3. **Summary**: type the rest of the first line after the prefix, for example `fix(gitd): `. If the first line goes over 72 characters, it says so and lets you edit it.
+4. **Body**: optional. Type lines, then an empty line to finish.
+
+It then shows the whole message and asks before committing.
+
+```text
+fix(gitd): restore the cursor after Ctrl-C
+
+The spinner hides the cursor, so stopping a push left it hidden.
+```
+
+To write plain one-line messages instead in a repository:
+
+```bash
+git config dual.conventional false
+```
+
+## Conflicts
+
+When a merge, rebase, cherry-pick, or revert stops on conflicts, the menu shows **Resolve conflicts** at the top. `gitd pull` also offers it when a pull stops on conflicts. You can open it directly with `gitd conflicts`.
+
+It lists the conflicted files with how many conflict blocks each one has. The preview shows only the conflict blocks, with line numbers, `ours` in green and `theirs` in yellow, and says what each side is.
+
+| Key | Action |
+|---|---|
+| `ENTER` | Open the file in your editor. When you close it with no markers left, it offers to mark the file resolved |
+| `CTRL-O` | Keep ours for the whole file |
+| `CTRL-T` | Keep theirs for the whole file |
+| `CTRL-R` | Mark the file resolved. It asks first if conflict markers are left |
+| `CTRL-X` | Abort the merge or rebase, after asking. The default answer is No |
+| `ESC` | Go back. The conflicts stay for later |
+
+When the last file is resolved, it offers to continue the operation, using git's default message. If a rebase stops again on the next commit, it offers to keep going.
+
+- In a rebase, git swaps the sides: `ours` is the branch you're rebasing onto, and `theirs` is your own commit. The labels in `gitd` follow that, so you don't have to remember it.
+- The editor is the one git uses (`core.editor`, `$VISUAL`, or `$EDITOR`), with nano or vi as a fallback.
+
+## Clone & set up
+
+`gitd clone` clones a repository and sets up both remotes in one step:
+
+```bash
+gitd clone shoganaich/sysadmin-notes
+```
+
+```text
+gitd clone & set up
+════════════════════════════════════════════════════════════════
+  Clone:    git@github.com:shoganaich/sysadmin-notes.git
+            (from shoganaich/sysadmin-notes)
+  Into:     ~/GIT/sysadmin-notes
+  Mirror:   git@git.wyrmnet.link:shoganaich/sysadmin-notes.git as forgejo, if it exists
+════════════════════════════════════════════════════════════════
+Do you want to continue? [Y/n]
+```
+
+1. It takes `owner/repo` (from GitHub), an HTTPS URL, or an SSH URL. HTTPS URLs are switched to SSH.
+2. It shows where it will clone from and to, and asks.
+3. It clones, then checks whether the same repository exists on the Forgejo server. If it does, it adds it as the `forgejo` remote and fetches it. If it doesn't, it says so, and in a terminal it offers to add the remote anyway, in case the server creates repositories on the first push.
+
+Any `git clone` options work too, for example `gitd clone --depth 1 owner/repo`. Outside a repository, running `gitd` with no arguments offers Clone & set up from a menu, and can open `gitd` in the new clone afterwards.
+
+`gitd setup` does the same setup for a repository you already have: it switches `origin` from HTTPS to SSH and adds the `forgejo` remote, testing each first. It does the same job as [`configure-remotes.sh`](../git-config-scripts/).
+
+The hosts and the remote name can be changed, best in your global config:
+
+```bash
+git config --global dual.cloneHost github.com
+git config --global dual.mirrorHost git.wyrmnet.link
+git config --global dual.mirrorRemote forgejo
+```
+
 ## Commands
 
 The main actions also work as commands, for scripts or quick use:
@@ -156,6 +240,9 @@ The main actions also work as commands, for scripts or quick use:
 | `gitd doctor` | Run the Sync doctor |
 | `gitd undo` | Open the Undo menu |
 | `gitd tags` | Open the Tags menu |
+| `gitd conflicts` | Open the conflict helper |
+| `gitd clone [options] <repo> [dir]` | Clone & set up |
+| `gitd setup` | Switch `origin` to SSH and add the Forgejo mirror |
 | `gitd remotes` | List the remotes `gitd` uses and which one is primary |
 | `gitd help` | Show the help |
 | `gitd <anything else>` | Run `git <anything else>` |
@@ -174,3 +261,5 @@ git config dual.primary origin
 
 - `dual.remotes` sets which remotes to use, and in which order.
 - `dual.primary` sets which remote becomes the upstream.
+- `dual.conventional false` turns off the commit message helper.
+- `dual.cloneHost`, `dual.mirrorHost`, and `dual.mirrorRemote` are for [Clone & set up](#clone--set-up).

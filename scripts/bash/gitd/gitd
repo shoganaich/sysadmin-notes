@@ -11,6 +11,9 @@
 #   gitd doctor       fetch every remote, then fix what is out of sync
 #   gitd undo         undo menu (amend, undo the last commit, unstage, discard, revert)
 #   gitd tags         tags menu (create, browse, push, delete)
+#   gitd conflicts    resolve merge or rebase conflicts file by file
+#   gitd clone <repo> clone over SSH and add the mirror remote (owner/repo or a URL)
+#   gitd setup        in a repository: switch origin to SSH and add the mirror remote
 #
 # Anything else goes straight to git: gitd commit -m "..." is git commit -m "...".
 # Naming a remote also goes straight to git: gitd push origin main only pushes to origin.
@@ -18,11 +21,17 @@
 # Per-repository settings (optional):
 #   git config dual.remotes "origin forgejo"   remotes to use (default: all)
 #   git config dual.primary origin             remote that gets -u/--set-upstream (default: origin)
+#   git config dual.conventional false         plain commit messages instead of the type/scope helper
+#
+# Clone & set up settings (best set with --global):
+#   dual.cloneHost    host for owner/repo shorthand (default: github.com)
+#   dual.mirrorHost   host of the mirror (default: git.wyrmnet.link)
+#   dual.mirrorRemote name of the mirror remote (default: forgejo)
 
 set -uo pipefail
 shopt -s extglob
 
-VERSION="2.1.0"
+VERSION="2.2.0"
 SELF="$(realpath "${BASH_SOURCE[0]}")"
 
 # Colours on a terminal, or when the menu's preview pane asks for them. NO_COLOR turns them off.
@@ -55,6 +64,9 @@ ${BOLD}Usage:${RESET} gitd [command] [args]
   ${BOLD}doctor${RESET}          Fetch every remote, then fix what is out of sync (branch and tags)
   ${BOLD}undo${RESET}            Undo menu: amend, undo the last commit, unstage, discard, revert
   ${BOLD}tags${RESET}            Tags menu: create, browse, push to all remotes, delete
+  ${BOLD}conflicts${RESET}       Resolve merge or rebase conflicts file by file
+  ${BOLD}clone${RESET} <repo> [dir]  Clone over SSH and add the $(mirror_remote) mirror (owner/repo or a URL)
+  ${BOLD}setup${RESET}           In a repository: switch origin to SSH and add the $(mirror_remote) mirror
   ${BOLD}help${RESET}            Show this help
 
 Any other command is passed to git unchanged.
@@ -443,7 +455,23 @@ cmd_pull() {
     echo
     echo "${BOLD}${BLUE}gitd${RESET} ${BOLD}pull${RESET} ${DIM}→ upstream${RESET}"
     rule
-    git pull "$@" || return $?
+    git pull "$@"
+    local rc=$?
+    if [[ $rc -ne 0 ]]; then
+        if [[ -n "$(conflicted_files)" && -t 0 && -t 1 ]] && command -v fzf >/dev/null; then
+            echo
+            if confirm "The pull stopped on conflicts. Open the conflict helper?"; then
+                ui_conflicts
+                # Finished in the helper: the pull counts as done
+                if [[ -z "$(git_op)" && -z "$(conflicted_files)" ]]; then
+                    echo
+                    show_sync
+                    return 0
+                fi
+            fi
+        fi
+        return $rc
+    fi
     rule
     show_sync
 }
@@ -527,13 +555,9 @@ ui_commit() {
     git -c color.diff=always diff --cached --stat | sed 's/^/  /'
     rule
 
-    read -e -r -p "${BOLD}Commit message${RESET} (empty to cancel): " msg
-    if [[ -z "$msg" ]]; then
-        echo "Cancelled. The files stay staged."
-        return 0
-    fi
+    compose_message || { echo "Cancelled. The files stay staged."; return 0; }
 
-    git commit -m "$msg" || return 1
+    git commit -F - <<<"$COMMIT_MSG" || return 1
     echo
     # The push summary asks before pushing, so no separate question here
     cmd_push
@@ -1038,6 +1062,438 @@ ui_tags() {
     esac
 }
 
+# ---------------------------------------------------------------------------
+# Commit message helper (conventional commits)
+# ---------------------------------------------------------------------------
+
+# Builds COMMIT_MSG step by step: type, scope, summary, optional body. Returns 1 if cancelled.
+# git config dual.conventional false switches back to a plain one-line message.
+compose_message() {
+    COMMIT_MSG=""
+
+    if [[ "$(git config --get dual.conventional || echo true)" == "false" ]]; then
+        read -e -r -p "${BOLD}Commit message${RESET} (empty to cancel): " COMMIT_MSG
+        [[ -n "$COMMIT_MSG" ]]
+        return
+    fi
+
+    local type scope summary prefix line body="" length
+    type="$(
+        printf '%s\t%s%-9s%s %s%s%s\n' \
+            feat     "$GREEN" feat     "$RESET" "$DIM" "A new feature" "$RESET" \
+            fix      "$RED" fix      "$RESET" "$DIM" "A bug fix" "$RESET" \
+            docs     "$BLUE" docs     "$RESET" "$DIM" "Documentation only" "$RESET" \
+            refactor "$MAGENTA" refactor "$RESET" "$DIM" "A code change that neither fixes a bug nor adds a feature" "$RESET" \
+            chore    "$YELLOW" chore    "$RESET" "$DIM" "Maintenance: config, tooling, housekeeping" "$RESET" \
+            style    "$CYAN" style    "$RESET" "$DIM" "Formatting only, no change in behaviour" "$RESET" \
+            test     "$CYAN" test     "$RESET" "$DIM" "Adding or fixing tests" "$RESET" \
+            perf     "$GREEN" perf     "$RESET" "$DIM" "A performance improvement" "$RESET" \
+            build    "$YELLOW" build    "$RESET" "$DIM" "Build system or dependencies" "$RESET" \
+            ci       "$YELLOW" ci       "$RESET" "$DIM" "CI configuration" "$RESET" \
+            revert   "$RED" revert   "$RESET" "$DIM" "Reverts an earlier commit" "$RESET" \
+            none     "$DIM" none     "$RESET" "$DIM" "Plain message, no type" "$RESET" |
+        fzf "${FZF_COMMON[@]}" --delimiter=$'\t' --with-nth=2 --border-label=" Commit type " \
+            --header=$'Type to filter   ENTER choose   ESC cancel\nThe preview shows earlier commits of this type.' \
+            --preview-window=right,55%,border-left \
+            --preview='git log --color=always --format="%C(yellow)%h%C(reset) %s" -n 20 -E --grep="^"{1}"[(:!]"' |
+        cut -f1
+    )"
+    [[ -n "$type" ]] || return 1
+
+    if [[ "$type" == "none" ]]; then
+        read -e -r -p "${BOLD}Commit message${RESET} (empty to cancel): " COMMIT_MSG
+        [[ -n "$COMMIT_MSG" ]]
+        return
+    fi
+
+    # Scopes: folders of the staged files first, then scopes used before in this repository
+    scope="$(
+        {
+            printf '%s\t%s\n' "-" "${DIM}(no scope)${RESET}"
+            git diff --cached --name-only | awk -F/ 'NF > 1 { print $(NF-1) }' | sort -u |
+                while IFS= read -r line; do printf '%s\t%s  %s(staged files)%s\n' "$line" "$line" "$DIM" "$RESET"; done
+            git log --format=%s -n 500 | sed -nE 's/^[a-z]+\(([^)]+)\)!?:.*/\1/p' | sort | uniq -c | sort -rn |
+                awk '{ print $2 }' | while IFS= read -r line; do printf '%s\t%s  %s(used before)%s\n' "$line" "$line" "$DIM" "$RESET"; done
+        } | awk -F'\t' '!seen[$1]++' |
+        fzf "${FZF_COMMON[@]}" --delimiter=$'\t' --with-nth=2 --border-label=" Scope for $type " \
+            --header=$'Pick a scope, or type a new one and press ENTER   ESC cancel' \
+            --bind='enter:accept-or-print-query' |
+        cut -f1
+    )"
+    [[ -n "$scope" ]] || return 1
+
+    if [[ "$scope" == "-" ]]; then prefix="$type: "; else prefix="$type($scope): "; fi
+
+    summary=""
+    while :; do
+        read -e -r -i "$summary" -p "${BOLD}${prefix}${RESET}" summary
+        [[ -n "$summary" ]] || return 1
+        length=$(( ${#prefix} + ${#summary} ))
+        if [[ $length -le 72 ]]; then break; fi
+        echo "${YELLOW}The first line is $length characters. 72 or fewer reads best in git log.${RESET}"
+        confirm_no "Keep it anyway?" && break
+    done
+
+    echo "${DIM}Longer description (optional). Write lines, then an empty line to finish:${RESET}"
+    while IFS= read -e -r line && [[ -n "$line" ]]; do
+        body+="$line"$'\n'
+    done
+
+    COMMIT_MSG="$prefix$summary"
+    [[ -n "$body" ]] && COMMIT_MSG+=$'\n\n'"${body%$'\n'}"
+
+    echo
+    echo "${BOLD}Commit message${RESET}"
+    rule
+    sed 's/^/  /' <<<"$COMMIT_MSG"
+    rule
+    confirm "Commit with this message?"
+}
+
+# ---------------------------------------------------------------------------
+# Conflict helper
+# ---------------------------------------------------------------------------
+
+# Prints merge, rebase, cherry-pick or revert when one is stopped halfway, or nothing
+git_op() {
+    local gd
+    gd="$(git rev-parse --git-dir)"
+    if [[ -d "$gd/rebase-merge" || -d "$gd/rebase-apply" ]]; then echo rebase
+    elif [[ -f "$gd/MERGE_HEAD" ]]; then echo merge
+    elif [[ -f "$gd/CHERRY_PICK_HEAD" ]]; then echo cherry-pick
+    elif [[ -f "$gd/REVERT_HEAD" ]]; then echo revert
+    fi
+}
+
+conflicted_files() {
+    git diff --name-only --diff-filter=U
+}
+
+has_markers() {
+    [[ -f "$1" ]] && grep -qE '^(<{7}|>{7})( |$)|^={7}$' -- "$1"
+}
+
+# What "ours" and "theirs" mean depends on the operation: in a rebase they are swapped
+side_labels() {
+    case "$(git_op)" in
+        rebase)      OURS_LABEL="the branch you are rebasing onto"; THEIRS_LABEL="your commit being replayed" ;;
+        cherry-pick) OURS_LABEL="your branch"; THEIRS_LABEL="the commit being picked" ;;
+        revert)      OURS_LABEL="your branch"; THEIRS_LABEL="the undo of the reverted commit" ;;
+        *)           OURS_LABEL="your branch ($(current_branch || echo HEAD))"; THEIRS_LABEL="the branch being merged in" ;;
+    esac
+}
+
+# The preview pane: only the conflict blocks, with line numbers and each side in its own colour
+conflict_preview() {
+    local f="$1"
+    side_labels
+    echo "${BOLD}$f${RESET}"
+    echo "${GREEN}■ ours:${RESET} $OURS_LABEL   ${YELLOW}■ theirs:${RESET} $THEIRS_LABEL"
+    echo
+    if [[ ! -f "$f" ]]; then
+        echo "This file was deleted on one side. Keep one side with CTRL-O or CTRL-T."
+        git status --short -- "$f"
+        return
+    fi
+    awk -v c="$CYAN$BOLD" -v g="$GREEN" -v y="$YELLOW" -v d="$DIM" -v r="$RESET" '
+        /^<<<<<<<( |$)/          { inblk = 1; side = 1; printf "%s%5d %s%s\n", c, NR, $0, r; next }
+        inblk && /^\|{7}( |$)/   { side = 3; printf "%s%5d %s%s\n", d, NR, $0, r; next }
+        inblk && /^={7}$/        { side = 2; printf "%s%5d %s%s\n", d, NR, $0, r; next }
+        inblk && /^>>>>>>>( |$)/ { inblk = 0; printf "%s%5d %s%s\n\n", c, NR, $0, r; next }
+        inblk                    { col = (side == 1) ? g : (side == 2 ? y : d); printf "%s%5d %s%s\n", col, NR, $0, r }
+    ' "$f"
+    has_markers "$f" || echo "${GREEN}No conflict markers left. Mark it resolved with CTRL-R.${RESET}"
+}
+
+ui_conflicts() {
+    local op out key file editor count
+    local -a files=() editor_cmd=()
+    op="$(git_op)"
+    mapfile -t files < <(conflicted_files)
+
+    if [[ -z "$op" && ${#files[@]} -eq 0 ]]; then
+        echo "${GREEN}No conflicts. Nothing is being merged or rebased.${RESET}"
+        return 0
+    fi
+
+    # The editor git would use. "true" or ":" (set by some tools) can't edit anything, so fall back.
+    editor="$(git var GIT_EDITOR 2>/dev/null)"
+    if [[ -z "$editor" || "$editor" == "true" || "$editor" == ":" ]]; then
+        editor="${VISUAL:-${EDITOR:-}}"
+        if [[ -z "$editor" ]]; then
+            for editor in nano vim vi; do command -v "$editor" >/dev/null && break; done
+        fi
+    fi
+    read -ra editor_cmd <<<"$editor"
+    side_labels
+
+    while :; do
+        mapfile -t files < <(conflicted_files)
+
+        if [[ ${#files[@]} -eq 0 ]]; then
+            echo "${GREEN}${BOLD}✔ All conflicts are resolved.${RESET}"
+            op="$(git_op)"
+            if [[ -n "$op" ]]; then
+                if confirm "Continue the $op?"; then
+                    # Keep git's default message instead of opening an editor
+                    if GIT_EDITOR=true git "$op" --continue; then
+                        echo
+                        echo "${GREEN}The $op is done.${RESET}"
+                        mapfile -t files < <(conflicted_files)
+                        # A rebase can stop again on the next commit
+                        if [[ -n "$(git_op)" && ${#files[@]} -gt 0 ]]; then
+                            echo "${YELLOW}It stopped again with new conflicts.${RESET}"
+                            confirm "Resolve them now?" && continue
+                        fi
+                    fi
+                else
+                    echo "Finish later with: git $op --continue"
+                fi
+            fi
+            return 0
+        fi
+
+        out="$(
+            for file in "${files[@]}"; do
+                count=0
+                [[ -f "$file" ]] && count="$(grep -cE '^<{7}( |$)' -- "$file")"
+                if [[ ! -f "$file" ]]; then
+                    printf '%s\t%sdeleted%s   %s\n' "$file" "$RED" "$RESET" "$file"
+                elif [[ $count -gt 0 ]]; then
+                    printf '%s\t%s%2d block(s)%s  %s\n' "$file" "$YELLOW" "$count" "$RESET" "$file"
+                else
+                    printf '%s\t%sno markers%s  %s\n' "$file" "$GREEN" "$RESET" "$file"
+                fi
+            done |
+            fzf "${FZF_COMMON[@]}" --delimiter=$'\t' --with-nth=2 \
+                --border-label=" Resolve conflicts: $op, ${#files[@]} file(s) left " \
+                --header="ENTER edit in ${editor_cmd[0]}   CTRL-O keep ours   CTRL-T keep theirs   CTRL-R mark resolved
+CTRL-X abort the $op   ESC back
+ours: $OURS_LABEL   theirs: $THEIRS_LABEL" \
+                --expect=ctrl-o,ctrl-t,ctrl-r,ctrl-x \
+                --preview-window=right,60%,border-left \
+                --preview="GITD_COLOR=1 '$SELF' __conflict {1}"
+        )" || { echo "Back to the menu. ${#files[@]} file(s) still have conflicts."; return 0; }
+
+        key="$(head -1 <<<"$out")"
+        file="$(sed -n 2p <<<"$out" | cut -f1)"
+        [[ -n "$file" ]] || continue
+
+        case "$key" in
+            "")
+                [[ -f "$file" ]] || { echo "$file was deleted on one side. Use CTRL-O or CTRL-T."; sleep 2; continue; }
+                "${editor_cmd[@]}" "$file"
+                if ! has_markers "$file"; then
+                    confirm "No conflict markers left in $file. Mark it resolved?" && git add -- "$file"
+                fi
+                ;;
+            ctrl-o|ctrl-t)
+                local side="--ours" label="$OURS_LABEL"
+                [[ "$key" == "ctrl-t" ]] && { side="--theirs"; label="$THEIRS_LABEL"; }
+                if git checkout "$side" -- "$file" 2>/dev/null; then
+                    git add -- "$file" && echo "${GREEN}Kept $label for $file.${RESET}"
+                elif confirm_no "That side deleted $file. Delete it?"; then
+                    git rm -q -- "$file" && echo "${GREEN}Deleted $file.${RESET}"
+                fi
+                sleep 1
+                ;;
+            ctrl-r)
+                if has_markers "$file"; then
+                    confirm_no "$file still has conflict markers. Mark it resolved anyway?" || continue
+                fi
+                if [[ -f "$file" ]]; then git add -- "$file"; else git rm -q -- "$file"; fi
+                ;;
+            ctrl-x)
+                if confirm_no "Abort the $op? Everything goes back to how it was before it started."; then
+                    git "$op" --abort && echo "${GREEN}The $op was aborted.${RESET}"
+                    return 0
+                fi
+                ;;
+        esac
+    done
+}
+
+# ---------------------------------------------------------------------------
+# Clone & set up
+# ---------------------------------------------------------------------------
+
+clone_host()    { git config --get dual.cloneHost    || echo "github.com"; }
+mirror_host()   { git config --get dual.mirrorHost   || echo "git.wyrmnet.link"; }
+mirror_remote() { git config --get dual.mirrorRemote || echo "forgejo"; }
+
+# owner/repo or an HTTPS URL becomes an SSH URL. Anything else is kept as it is.
+normalize_url() {
+    if [[ "$1" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+        echo "git@$(clone_host):${1%.git}.git"
+    elif [[ "$1" =~ ^https?://([^@/]+@)?([^/:]+)(:[0-9]+)?/(.+)$ ]]; then
+        echo "git@${BASH_REMATCH[2]}:${BASH_REMATCH[4]%.git}.git"
+    else
+        echo "$1"
+    fi
+}
+
+# Sets URL_HOST and URL_PATH (owner/repo.git) from an SSH or HTTPS URL. Returns 1 for anything else.
+parse_url() {
+    if [[ "$1" =~ ^(https?|ssh)://([^@/]+@)?([^/:]+)(:[0-9]+)?/(.+)$ ]]; then
+        URL_HOST="${BASH_REMATCH[3]}"; URL_PATH="${BASH_REMATCH[5]}"
+    elif [[ "$1" =~ ^[^@/]+@([^/:]+):(.+)$ ]]; then
+        URL_HOST="${BASH_REMATCH[1]}"; URL_PATH="${BASH_REMATCH[2]}"
+    else
+        return 1
+    fi
+    URL_PATH="${URL_PATH#/}"
+    URL_PATH="${URL_PATH%.git}.git"
+}
+
+# Inside a repository: switch origin to SSH and add the mirror remote, testing each first
+setup_mirror() {
+    local origin url new mirror_url name current
+    origin="$(git remote | head -1)"
+    [[ -n "$origin" ]] || { echo "${YELLOW}This repository has no remotes.${RESET}"; return 1; }
+    url="$(git remote get-url "$origin")"
+
+    new="$(normalize_url "$url")"
+    if [[ "$new" != "$url" ]]; then
+        if git ls-remote "$new" >/dev/null 2>&1; then
+            git remote set-url "$origin" "$new"
+            echo "${GREEN}✔${RESET} $origin switched to SSH: $new"
+            url="$new"
+        else
+            echo "${YELLOW}?${RESET} $origin stays on HTTPS: $new could not be reached over SSH"
+        fi
+    fi
+
+    parse_url "$url" || { echo "${YELLOW}Can't read the host and path from $url. No mirror added.${RESET}"; return 1; }
+    name="$(mirror_remote)"
+
+    if [[ "$URL_HOST" == "$(mirror_host)" ]]; then
+        echo "${DIM}$origin is already on $(mirror_host), so no $name remote is needed.${RESET}"
+        return 0
+    fi
+
+    mirror_url="git@$(mirror_host):$URL_PATH"
+    current="$(git remote get-url "$name" 2>/dev/null || true)"
+    if [[ "$current" == "$mirror_url" ]]; then
+        echo "${GREEN}✔${RESET} $name is already set: $mirror_url"
+        return 0
+    fi
+
+    echo "${DIM}Checking $mirror_url…${RESET}"
+    if git ls-remote "$mirror_url" >/dev/null 2>&1; then
+        if [[ -n "$current" ]]; then git remote set-url "$name" "$mirror_url"; else git remote add "$name" "$mirror_url"; fi
+        git fetch -q "$name"
+        echo "${GREEN}✔${RESET} $name added: $mirror_url"
+    else
+        echo "${YELLOW}?${RESET} ${URL_PATH%.git} is not on $(mirror_host), or it can't be reached."
+        if [[ -t 0 ]] && confirm_no "Add the $name remote anyway? (Useful if the server creates repositories on the first push.)"; then
+            if [[ -n "$current" ]]; then git remote set-url "$name" "$mirror_url"; else git remote add "$name" "$mirror_url"; fi
+            echo "${GREEN}✔${RESET} $name added: $mirror_url"
+        fi
+    fi
+}
+
+cmd_setup() {
+    require_repo
+    echo "${BOLD}${BLUE}gitd${RESET} ${BOLD}setup${RESET} ${DIM}→ SSH remotes and the $(mirror_remote) mirror${RESET}"
+    rule
+    setup_mirror
+    rule
+    load_remotes
+    cmd_remotes
+}
+
+CLONED_DIR=""
+
+cmd_clone() {
+    local repo="" dir="" url mirror_url="" arg
+    local -a opts=()
+
+    # git clone options that take a value, so the value isn't mistaken for the repository
+    while [[ $# -gt 0 ]]; do
+        arg="$1"; shift
+        case "$arg" in
+            -b|--branch|-o|--origin|-c|--config|-j|--jobs|--depth|--reference|--filter|--template| \
+            --separate-git-dir|--shallow-since|--shallow-exclude|-u|--upload-pack|--server-option)
+                opts+=("$arg" "${1:-}"); shift ;;
+            -*) opts+=("$arg") ;;
+            *)  if [[ -z "$repo" ]]; then repo="$arg"; elif [[ -z "$dir" ]]; then dir="$arg"; else opts+=("$arg"); fi ;;
+        esac
+    done
+
+    if [[ -z "$repo" ]]; then
+        [[ -t 0 ]] || die "usage: gitd clone <owner/repo or URL> [directory]"
+        echo "${DIM}owner/repo clones from $(clone_host). A full URL works too.${RESET}"
+        read -e -r -p "${BOLD}Repository${RESET} (empty to cancel): " repo
+        [[ -n "$repo" ]] || { echo "Cancelled."; return 0; }
+    fi
+
+    url="$(normalize_url "$repo")"
+    [[ -n "$dir" ]] || dir="$(basename "${url%.git}")"
+    dir="${dir##*:}"
+    [[ ! -e "$dir" ]] || die "$dir already exists here."
+
+    if parse_url "$url" && [[ "$URL_HOST" != "$(mirror_host)" ]]; then
+        mirror_url="git@$(mirror_host):$URL_PATH"
+    fi
+
+    echo "${BOLD}${BLUE}gitd${RESET} ${BOLD}clone & set up${RESET}"
+    rule
+    printf '  %-9s %s\n' "Clone:" "$url"
+    [[ "$url" != "$repo" ]] && printf '  %-9s %s\n' "" "${DIM}(from $repo)${RESET}"
+    printf '  %-9s %s\n' "Into:" "$PWD/$dir"
+    if [[ -n "$mirror_url" ]]; then
+        printf '  %-9s %s %s\n' "Mirror:" "$mirror_url" "${DIM}as $(mirror_remote), if it exists${RESET}"
+    else
+        printf '  %-9s %s\n' "Mirror:" "${DIM}none, the source is already on $(mirror_host)${RESET}"
+    fi
+    rule
+    if [[ -t 0 && -t 1 ]]; then
+        confirm || { echo "Abort."; return 1; }
+    fi
+
+    git clone "${opts[@]}" "$url" "$dir" || return 1
+    CLONED_DIR="$PWD/$dir"
+
+    echo
+    (
+        cd "$dir" || exit 1
+        setup_mirror
+        echo
+        load_remotes
+        show_sync
+    )
+    echo
+    echo "${GREEN}${BOLD}✔ Ready.${RESET} cd $dir, then run gitd."
+}
+
+# The menu outside a repository
+ui_outside() {
+    command -v fzf >/dev/null || die "not inside a Git repository (and the menu needs fzf)."
+    [[ -t 0 && -t 1 ]] || die "not inside a Git repository."
+
+    local choice key
+    choice="$(
+        printf '%s\t%s\n' \
+            clone "⤓  Clone & set up a repository" \
+            help  "?  Help" \
+            quit  "✕  Quit" |
+        fzf "${FZF_COMMON[@]}" --no-multi --delimiter=$'\t' --with-nth=2 --border-label=" gitd " \
+            --header="Not inside a Git repository: $PWD" --header-first \
+            --no-input --bind='q:abort,j:down,k:up' --height=~40%
+    )" || return 0
+    key="${choice%%$'\t'*}"
+
+    case "$key" in
+        clone)
+            cmd_clone || return 1
+            if [[ -n "$CLONED_DIR" ]] && confirm "Open gitd in it now?"; then
+                cd "$CLONED_DIR" && exec "$SELF"
+            fi
+            ;;
+        help) usage ;;
+    esac
+}
+
 # The preview pane next to the menu
 menu_preview() {
     require_repo
@@ -1063,6 +1519,12 @@ menu_preview() {
         tags:create) echo "${BOLD}Suggested name:${RESET} $(suggest_tag)"; echo; echo "${BOLD}On this commit${RESET}"; show_commit ;;
         tags:browse|tags:delete) [[ -n "$(git tag)" ]] && tag_list "$GIT_COLOR" | head -40 || echo "No tags yet." ;;
         tags:push) echo "Checks each remote for missing tags, shows them, then asks."; echo; echo "${BOLD}Local tags:${RESET} $(git tag | wc -l)" ;;
+        conflicts) local op; op="$(git_op)"
+                echo "${RED}${BOLD}${op:-merge} in progress${RESET}"; echo
+                conflicted_files | while IFS= read -r f; do
+                    if [[ -f "$f" ]]; then echo "  ${YELLOW}$(grep -cE '^<{7}( |$)' -- "$f") block(s)${RESET}  $f"; else echo "  ${RED}deleted${RESET}    $f"; fi
+                done
+                [[ -n "$(conflicted_files)" ]] || echo "${GREEN}All conflicts resolved. Choose this to continue the ${op:-merge}.${RESET}" ;;
         quit)   echo "Bye." ;;
     esac
 }
@@ -1074,6 +1536,13 @@ menu_header() {
     changes="$(git status --porcelain | wc -l)"
     printf '%s%s%s on %s%s%s   %s%s changed file(s)%s\n%s' \
         "$BOLD" "$top" "$RESET" "$MAGENTA" "$branch" "$RESET" "$DIM" "$changes" "$RESET" "$(sync_line)"
+
+    local op conflicts
+    op="$(git_op)"
+    conflicts="$(conflicted_files | wc -l)"
+    if [[ -n "$op" || $conflicts -gt 0 ]]; then
+        printf '\n%s⚠ %s in progress, %s conflicted file(s)%s' "$RED$BOLD" "${op:-merge}" "$conflicts" "$RESET"
+    fi
 }
 
 ui_menu() {
@@ -1087,8 +1556,14 @@ ui_menu() {
 
     local choice key
     while :; do
+        local -a extra=()
+        if [[ -n "$(git_op)" || -n "$(conflicted_files)" ]]; then
+            extra=(conflicts "⚔  Resolve conflicts")
+        fi
+
         choice="$(
             printf '%s\t%s\n' \
+                "${extra[@]}" \
                 commit  "✎  Stage & commit" \
                 push    "⇡  Push to all remotes" \
                 pull    "⇣  Pull (fetch all, then pull)" \
@@ -1121,11 +1596,16 @@ ui_menu() {
                 fetch)   cmd_fetch ;;
                 status)  cmd_status ;;
                 doctor)  cmd_doctor ;;
+                conflicts) ui_conflicts ;;
                 undo)    ui_undo ;;
                 tags)    ui_tags ;;
                 branch)  ui_branch ;;
                 log)     ui_log; exit 0 ;;
-                remotes) cmd_remotes ;;
+                remotes) cmd_remotes
+                         echo
+                         if confirm_no "Run the remote setup (origin over SSH, add the $(mirror_remote) mirror)?"; then
+                             echo; setup_mirror
+                         fi ;;
             esac
         )
         [[ "$key" == "log" ]] || pause
@@ -1135,7 +1615,7 @@ ui_menu() {
 }
 
 case "${1:-}" in
-    "")       ui_menu ;;
+    "")       if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then ui_menu; else ui_outside; fi ;;
     help|-h|--help) usage ;;
     --version|version) echo "gitd $VERSION ($(git --version))" ;;
     push)     shift; cmd_push "$@" ;;
@@ -1146,6 +1626,10 @@ case "${1:-}" in
     doctor)   shift; cmd_doctor ;;
     undo)     shift; require_repo; load_remotes; ui_undo ;;
     tags)     shift; require_repo; load_remotes; ui_tags ;;
+    conflicts) shift; require_repo; ui_conflicts ;;
+    clone)    shift; cmd_clone "$@" ;;
+    setup)    shift; cmd_setup ;;
     __preview) shift; menu_preview "$@" ;;
+    __conflict) shift; conflict_preview "$@" ;;
     *)        exec git "$@" ;;
 esac
