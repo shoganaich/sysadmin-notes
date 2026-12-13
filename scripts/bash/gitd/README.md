@@ -281,6 +281,6 @@ git config dual.primary origin
 ```
 
 - `dual.remotes` sets which remotes to use, and in which order.
-- `dual.primary` sets which remote becomes the upstream.
+- `dual.primary` sets which remote becomes the upstream. Without it, `gitd` uses `origin`, then `github`, then the first remote.
 - `dual.conventional false` turns off the commit message helper.
 - `dual.cloneHost`, `dual.mirrorHost`, and `dual.mirrorRemote` are for [Clone & set up](#clone--set-up).

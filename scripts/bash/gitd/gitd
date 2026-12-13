@@ -20,7 +20,7 @@
 #
 # Per-repository settings (optional):
 #   git config dual.remotes "origin forgejo"   remotes to use (default: all)
-#   git config dual.primary origin             remote that gets -u/--set-upstream (default: origin)
+#   git config dual.primary origin             remote that gets -u/--set-upstream (default: origin, then github)
 #   git config dual.conventional false         plain commit messages instead of the type/scope helper
 #
 # Clone & set up settings (best set with --global):
@@ -107,11 +107,12 @@ cd_top() {
     cd "$(git rev-parse --show-toplevel)" || die "can't go to the top of the repository"
 }
 
-# origin if there is one, then dual.primary, then the first remote
+# origin or github if there is one, then dual.primary, then the first remote
 primary_remote_name() {
     local p
     p="$(git config --get dual.primary || true)"
     if is_remote origin; then echo origin
+    elif is_remote github; then echo github
     elif [[ -n "$p" ]] && is_remote "$p"; then echo "$p"
     else git remote | head -1
     fi
@@ -147,7 +148,9 @@ load_remotes() {
 
     PRIMARY="$(git config --get dual.primary || true)"
     if [[ -z "$PRIMARY" ]]; then
-        if is_remote origin; then PRIMARY="origin"; else PRIMARY="${REMOTES[0]}"; fi
+        if is_remote origin; then PRIMARY="origin"
+        elif is_remote github; then PRIMARY="github"
+        else PRIMARY="${REMOTES[0]}"; fi
     fi
 
     # List the primary remote first, unless dual.remotes sets the order

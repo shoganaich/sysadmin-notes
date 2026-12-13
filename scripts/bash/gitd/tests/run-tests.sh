@@ -235,6 +235,16 @@ test_remotes_order_and_config() {
     expect_in "bad dual.remotes is reported" "$out" "not a remote"
 }
 
+test_github_remote_name() {
+    new_setup github_name
+    git remote rename origin github
+    local out; out="$("$GITD" remotes)"
+    expect_eq "github is primary when there is no origin" "$(head -1 <<<"$out" | awk '{print $1}')" "github"
+    git switch -q -c feature/y; git commit -q --allow-empty -m y
+    "$GITD" push >/dev/null 2>&1 </dev/null
+    expect_eq "new branch upstream is github" "$(git rev-parse --abbrev-ref '@{upstream}')" "github/feature/y"
+}
+
 test_slash_in_remote_name() {
     new_setup slash_remote
     git remote add my/fork "$ROOT/fj.git"
@@ -514,7 +524,7 @@ test_ui_pull_conflict() {
 # ---------------------------------------------------------------------------
 
 UNIT_AND_COMMANDS=(unit_urls push_both push_new_branch push_diverged push_passthrough_and_tags fetch_and_pull
-    fetch_one_unreachable remotes_order_and_config slash_in_remote_name passthrough doctor_report_only
+    fetch_one_unreachable remotes_order_and_config github_remote_name slash_in_remote_name passthrough doctor_report_only
     subdirectory file_named_like_branch no_remotes fresh_repo detached_head clone_local_and_setup help_outside_repo)
 INTERACTIVE=(ui_commit_subdirectory ui_scope_new_vs_fuzzy ui_unstage_nothing_staged ui_revert_merge_commit
     ui_revert_conflict_offers_helper ui_branch_on_both_remotes ui_doctor_sets_upstream ui_push_force_label
