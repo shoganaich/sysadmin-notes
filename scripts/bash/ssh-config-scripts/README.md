@@ -60,6 +60,44 @@ Host * !github.com !git.wyrmnet.link
 
 ### 2. On a new VM
 
+The script never contains a key: you always give it yours. That keeps it safe for anyone to run, since it can't quietly give someone else access to your VM.
+
+#### One command from the PC (recommended)
+
+Add this function to `~/.zshrc` or `~/.bashrc` on the PC:
+
+```bash
+vm-setup() {
+    ssh -t "$1" "curl -fsSL https://raw.githubusercontent.com/shoganaich/sysadmin-notes/refs/heads/main/scripts/bash/ssh-config-scripts/configure-ssh-server.sh | sudo bash -s -- '$(cat ~/.ssh/id_serveracess.pub)'"
+}
+```
+
+Then, for each new VM:
+
+1. Open a session in a second terminal with `ssh user@vm` (with the password) and leave it open. It's your way back in if something goes wrong.
+2. Run the setup:
+
+   ```bash
+   vm-setup user@vm
+   ```
+
+   It logs in with the password, downloads the script on the VM, and runs it with `sudo`. `$(cat ...)` runs on the PC, so only the public key is sent. `-t` lets `sudo` ask for its password.
+3. Check that the key works and passwords are refused:
+
+   ```bash
+   ssh user@vm
+   ssh -o PubkeyAuthentication=no -o PreferredAuthentications=password user@vm
+   ```
+
+   The first should log in without a password. The second should fail with `Permission denied (publickey)`.
+
+- If you log in as root, drop the `sudo`.
+- Minimal images without `curl`: use `wget -qO-` in its place.
+- This runs whatever is on `main` at the time, as root. For a fixed version, put a commit hash in place of `refs/heads/main`.
+- Through a pipe the script can't ask you to paste the key, because its input is the script itself. Always pass the key as the argument, as the function does.
+
+#### By hand
+
 Copy the script and the public key over while the VM still accepts passwords, then run it as root:
 
 ```bash
