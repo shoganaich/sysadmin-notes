@@ -2,14 +2,14 @@
 
 Bash scripts for setting up Git on my Linux machines.
 
-They cover the basic global Git config, SSH authentication, SSH commit signing, useful defaults, and switching a repository's `origin` to SSH.
+They cover the basic global Git config, SSH authentication, SSH commit signing, useful defaults, and setting up a repository's remotes over SSH.
 
 ## Contents
 
 | Script | Purpose |
 |---|---|
 | `configure-git.sh` | Configures global Git identity, SSH authentication, SSH commit signing, and Git defaults |
-| `configure-remotes.sh` | Configures a repository's `origin` to use SSH instead of HTTPS |
+| `configure-remotes.sh` | Switches a repository's `origin` to SSH and adds a `forgejo` remote for my Forgejo server |
 
 ## Requirements
 
@@ -40,7 +40,7 @@ Then add the public keys to each Git host (GitHub and my Forgejo server at `git.
 
 ## Usage
 
-Run `configure-git.sh` first, because `configure-remotes.sh` needs that SSH setup to test the new URL.
+Run `configure-git.sh` first, because `configure-remotes.sh` needs that SSH setup to test the new URLs.
 
 Configure Git (run once per machine):
 
@@ -48,7 +48,7 @@ Configure Git (run once per machine):
 ./configure-git.sh
 ```
 
-Configure a repository's `origin` to use SSH (run from inside the repository):
+Configure a repository's remotes (run from inside the repository):
 
 ```bash
 cd /path/to/repository
@@ -59,16 +59,33 @@ cd /path/to/repository
 
 ## What `configure-remotes.sh` does
 
-It reads the host, owner, and repository name from the current `origin` URL and rewrites it in SSH form:
+It reads the host, owner, and repository name from the current `origin` URL, then:
 
-```text
-https://github.com/owner/repo.git -> git@github.com:owner/repo.git
-```
+1. Rewrites `origin` in SSH form, if it uses HTTPS:
+
+   ```text
+   https://github.com/owner/repo.git -> git@github.com:owner/repo.git
+   ```
+
+2. Adds a `forgejo` remote for the same owner and repository on `git.wyrmnet.link`:
+
+   ```text
+   git@git.wyrmnet.link:owner/repo.git
+   ```
 
 - Other remotes, branches, and upstreams are left as they are.
-- If `origin` already uses SSH, it changes nothing.
-- It tests the new URL first. If that fails, `origin` is not changed.
+- If `origin` already uses SSH, it is left as it is.
+- If `origin` already points to `git.wyrmnet.link`, no `forgejo` remote is added.
+- Each new URL is tested first. If the `origin` test fails, nothing is changed. If the `forgejo` test fails, for example because the repository doesn't exist on the server yet, `forgejo` is left as it was and the script only warns.
+- Running it again changes nothing once both remotes are set.
 - It doesn't keep custom ports. If a server uses a custom HTTPS or SSH port, the test usually fails and `origin` stays as it was, so set that URL by hand. `git.wyrmnet.link` is the exception: its SSH port is set in the SSH config block, so the plain `git@git.wyrmnet.link:...` URL works.
+- The Forgejo host and remote name are set by the variables at the top of the script.
+
+## Pushing
+
+```bash
+git push origin main && git push forgejo main
+```
 
 ## What `configure-git.sh` sets
 
