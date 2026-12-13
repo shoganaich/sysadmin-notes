@@ -746,9 +746,33 @@ test_ui_fish_shell() {
     expect_not_in "branch preview isn't run by fish" "$OUT" "fish:"
 }
 
+test_unit_answers() {
+    answer() { printf "$1" | bash -c "source '$GITD'; read_answer '? ' '$2' >/dev/null 2>&1; echo \"[\$ANSWER]\""; }
+    expect_eq "ENTER is the default" "$(answer '\n' yn)" "[]"
+    expect_eq "yes" "$(answer 'Yes\n' yn)" "[y]"
+    expect_eq "an arrow key is ignored" "$(answer '\e[A\n' yn)" "[]"
+    expect_eq "arrow keys around an answer" "$(answer '\e[D\e[Cn\n' yn)" "[n]"
+    expect_eq "junk asks again" "$(answer 'maybe\nn\n' yn)" "[n]"
+    expect_eq "e for the commit question" "$(answer 'e\n' yne)" "[e]"
+    expect_eq "end of input is the default" "$(answer '' yn)" "[]"
+}
+
+test_ui_push_arrow_key() {
+    new_setup ui_push_arrow
+    git commit -q --allow-empty -m second
+    # An arrow key at the question, then ENTER: the default (yes) must still push
+    drive '\e[A \r' push
+    expect_eq "pushed to origin" "$(sha "$ROOT/gh.git")" "$(sha .)"
+    expect_eq "pushed to forgejo" "$(sha "$ROOT/fj.git")" "$(sha .)"
+    git commit -q --allow-empty -m third
+    drive 'maybe\r n\r' push
+    expect_in "junk asks again" "$OUT" "Answer y/n"
+    expect_eq "then n cancels" "$(sha "$ROOT/gh.git")" "$(sha . HEAD~1)"
+}
+
 # ---------------------------------------------------------------------------
 
-UNIT_AND_COMMANDS=(unit_urls push_both push_new_branch push_diverged push_passthrough_and_tags fetch_and_pull
+UNIT_AND_COMMANDS=(unit_urls unit_answers push_both push_new_branch push_diverged push_passthrough_and_tags fetch_and_pull
     fetch_one_unreachable remotes_order_and_config github_remote_name slash_in_remote_name passthrough doctor_report_only
     subdirectory file_named_like_branch no_remotes fresh_repo detached_head clone_local_and_setup help_outside_repo
     setup_git_missing_keys setup_git_apply setup_git_same_as_script setup_remotes_rename clone_names_github
@@ -756,7 +780,7 @@ UNIT_AND_COMMANDS=(unit_urls push_both push_new_branch push_diverged push_passth
 INTERACTIVE=(ui_commit_subdirectory ui_scope_new_vs_fuzzy ui_unstage_nothing_staged ui_revert_merge_commit
     ui_revert_conflict_offers_helper ui_branch_on_both_remotes ui_doctor_sets_upstream ui_push_force_label
     ui_doctor_fixes ui_undo_tools ui_tags ui_conflicts ui_pull_conflict ui_setup_git
-    ui_commit_paste_bracketed ui_commit_paste_plain ui_commit_typed_prefix ui_commit_edit ui_fish_shell)
+    ui_commit_paste_bracketed ui_commit_paste_plain ui_commit_typed_prefix ui_commit_edit ui_fish_shell ui_push_arrow_key)
 
 echo "gitd tests ($("$GITD" --version))"
 
