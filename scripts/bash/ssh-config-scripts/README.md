@@ -62,73 +62,65 @@ Host * !github.com !git.wyrmnet.link
 
 The script never contains a key: you always give it yours. That keeps it safe for anyone to run, since it can't quietly give someone else access to your VM.
 
-#### One command from the PC (recommended)
+#### From inside the VM (recommended)
 
-Add this function to `~/.zshrc` or `~/.bashrc` on the PC:
+Run it from a session on the VM. That session stays open after the script finishes, so if something goes wrong you're still logged in to fix it.
 
-```bash
-vm-setup() {
-    ssh -t "$1" "curl -fsSL https://raw.githubusercontent.com/shoganaich/sysadmin-notes/refs/heads/main/scripts/bash/ssh-config-scripts/configure-ssh-server.sh | sudo bash -s -- '$(cat ~/.ssh/id_serveracess.pub)'"
-}
-```
-
-Then, for each new VM:
-
-1. Open a session in a second terminal with `ssh user@vm` (with the password) and leave it open. It's your way back in if something goes wrong.
-2. Run the setup:
+1. On the PC, print the public key and copy it:
 
    ```bash
-   vm-setup user@vm
+   cat ~/.ssh/id_serveracess.pub
    ```
 
-   It logs in with the password, downloads the script on the VM, and runs it with `sudo`. `$(cat ...)` runs on the PC, so only the public key is sent. `-t` lets `sudo` ask for its password.
-3. Check that the key works and passwords are refused:
+2. On the VM, run the script with the key between the quotes:
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/shoganaich/sysadmin-notes/refs/heads/main/scripts/bash/ssh-config-scripts/configure-ssh-server.sh | sudo bash -s -- 'ssh-ed25519 AAAA... your-key-comment'
+   ```
+
+3. Leave the VM session open. From the PC, in a new terminal, check that the key works and passwords are refused:
 
    ```bash
    ssh user@vm
    ssh -o PubkeyAuthentication=no -o PreferredAuthentications=password user@vm
    ```
 
-   The first should log in without a password. The second should fail with `Permission denied (publickey)`.
+   The first should log in without a password. The second should fail with `Permission denied (publickey)`. Only then log out of the VM session.
 
-- If you log in as root, drop the `sudo`.
+- If you're logged in as root, drop the `sudo`.
 - Minimal images without `curl`: use `wget -qO-` in its place.
 - This runs whatever is on `main` at the time, as root. For a fixed version, put a commit hash in place of `refs/heads/main`.
-- Through a pipe the script can't ask you to paste the key, because its input is the script itself. Always pass the key as the argument, as the function does.
+- Through a pipe the script can't ask you to paste the key, because its input is the script itself. Always pass the key as the argument.
 
-#### From inside the VM
+#### From the PC
 
-If you're already logged in to the VM, run the script from there, with your public key between the quotes. On the PC, `cat ~/.ssh/id_serveracess.pub` prints it to copy:
+One command from the PC, with no copying the key by hand. It's less safe: the SSH session closes as soon as the script ends, so if the key doesn't work you can be locked out and need the VM console.
+
+So first open a session in another terminal with `ssh user@vm` (with the password) and leave it open as your way back in. Then run:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/shoganaich/sysadmin-notes/refs/heads/main/scripts/bash/ssh-config-scripts/configure-ssh-server.sh | sudo bash -s -- 'ssh-ed25519 AAAA... your-key-comment'
+ssh -t user@vm "curl -fsSL https://raw.githubusercontent.com/shoganaich/sysadmin-notes/refs/heads/main/scripts/bash/ssh-config-scripts/configure-ssh-server.sh | sudo bash -s -- '$(cat ~/.ssh/id_serveracess.pub)'"
 ```
 
-Keep that session open, and check the key from the PC in a new terminal, as in step 3 above, before you log out.
+`$(cat ...)` runs on the PC, so only the public key is sent. `-t` lets `sudo` ask for its password. Then check the key as in step 3 above.
 
-#### By hand
+#### Without curl
 
-Copy the script and the public key over while the VM still accepts passwords, then run it as root:
+Copy the script and the public key over while the VM still accepts passwords:
 
 ```bash
 scp configure-ssh-server.sh ~/.ssh/id_serveracess.pub user@vm:
-ssh -t user@vm 'sudo ./configure-ssh-server.sh id_serveracess.pub'
 ```
 
-The key can also be given as text, or pasted when the script asks for it:
+Then, logged in to the VM, run it with the key file, the key as text, or with nothing to paste the key when it asks:
 
 ```bash
-sudo ./configure-ssh-server.sh "ssh-ed25519 AAAA... server access"
+sudo ./configure-ssh-server.sh id_serveracess.pub
+sudo ./configure-ssh-server.sh "ssh-ed25519 AAAA... your-key-comment"
 sudo ./configure-ssh-server.sh
 ```
 
-Then, **with that session still open**, check from the PC that the key works:
-
-```bash
-ssh user@vm
-```
-
-If it fails, fix it from the open session. Once passwords are off, a closed session can mean using the VM console to get back in.
+Keep that session open and check the key as in step 3 above before you log out.
 
 ## What `configure-ssh-server.sh` does
 
