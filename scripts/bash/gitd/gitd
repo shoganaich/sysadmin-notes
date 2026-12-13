@@ -8,6 +8,9 @@
 #   gitd pull         fetch from every remote in parallel, then pull from the upstream
 #   gitd status       git status, plus how the current branch compares with each remote
 #   gitd remotes      list the remotes gitd uses
+#   gitd doctor       fetch every remote, then fix what is out of sync
+#   gitd undo         undo menu (amend, undo the last commit, unstage, discard, revert)
+#   gitd tags         tags menu (create, browse, push, delete)
 #
 # Anything else goes straight to git: gitd commit -m "..." is git commit -m "...".
 # Naming a remote also goes straight to git: gitd push origin main only pushes to origin.
@@ -19,7 +22,7 @@
 set -uo pipefail
 shopt -s extglob
 
-VERSION="2.0.0"
+VERSION="2.1.0"
 SELF="$(realpath "${BASH_SOURCE[0]}")"
 
 # Colours on a terminal, or when the menu's preview pane asks for them. NO_COLOR turns them off.
@@ -49,6 +52,9 @@ ${BOLD}Usage:${RESET} gitd [command] [args]
   ${BOLD}pull${RESET} [args]     Fetch from every remote in parallel, then pull from the upstream
   ${BOLD}status${RESET} [args]   git status, plus the current branch compared with each remote
   ${BOLD}remotes${RESET}         List the remotes gitd uses
+  ${BOLD}doctor${RESET}          Fetch every remote, then fix what is out of sync (branch and tags)
+  ${BOLD}undo${RESET}            Undo menu: amend, undo the last commit, unstage, discard, revert
+  ${BOLD}tags${RESET}            Tags menu: create, browse, push to all remotes, delete
   ${BOLD}help${RESET}            Show this help
 
 Any other command is passed to git unchanged.
@@ -201,7 +207,11 @@ run_parallel() {
 
     rule
     if [[ $failed -eq 0 ]]; then
-        echo "${GREEN}${BOLD}✔ All ${#REMOTES[@]} remotes succeeded.${RESET}"
+        if [[ ${#REMOTES[@]} -eq 1 ]]; then
+            echo "${GREEN}${BOLD}✔ ${REMOTES[0]} succeeded.${RESET}"
+        else
+            echo "${GREEN}${BOLD}✔ All ${#REMOTES[@]} remotes succeeded.${RESET}"
+        fi
     else
         echo "${RED}${BOLD}✘ $failed of ${#REMOTES[@]} remotes failed.${RESET}"
     fi
@@ -363,6 +373,16 @@ cmd_push() {
     for arg in "${args[@]}"; do
         [[ "$arg" == "-u" || "$arg" == "--set-upstream" ]] || PUSH_ARGS_NO_UPSTREAM+=("$arg")
     done
+
+    # A branch with no upstream: push it by name, and make the primary remote its upstream,
+    # since git refuses a plain push there
+    local branch
+    if [[ $custom -eq 0 ]] && branch="$(current_branch)" &&
+        ! git rev-parse --abbrev-ref --symbolic-full-name '@{u}' >/dev/null 2>&1; then
+        PUSH_ARGS=(--set-upstream "${args[@]}" "$branch")
+        PUSH_ARGS_NO_UPSTREAM+=("$branch")
+        [[ -t 1 ]] && echo "${DIM}$branch has no upstream yet. It will track $PRIMARY/$branch after this push.${RESET}"
+    fi
 
     if [[ $yes -eq 0 && -t 0 && -t 1 ]]; then
         if [[ $custom -eq 0 ]] && current_branch >/dev/null; then
@@ -551,6 +571,473 @@ ui_log() {
             --bind='enter:execute(git show {1})' >/dev/null || true
 }
 
+# ---------------------------------------------------------------------------
+# Helpers for the tools below
+# ---------------------------------------------------------------------------
+
+# Like confirm, but the default answer is No
+confirm_no() {
+    local answer
+    read -r -p "${BOLD}$1${RESET} [y/N] " answer
+    [[ "$answer" =~ ^[Yy] ]]
+}
+
+# Remotes whose branches already contain a commit (as of the last fetch)
+remotes_containing() {
+    local rev="$1" remote
+    for remote in "${REMOTES[@]}"; do
+        if [[ -n "$(git for-each-ref --contains "$rev" --format='%(refname)' "refs/remotes/$remote/")" ]]; then
+            echo "$remote"
+        fi
+    done
+}
+
+#   with_remotes "<remote> <remote>" <command> [args]
+# Runs a command (usually run_parallel) on only some of the remotes
+with_remotes() {
+    local -a saved=("${REMOTES[@]}")
+    read -ra REMOTES <<<"$1"
+    shift
+    "$@"
+    local rc=$?
+    REMOTES=("${saved[@]}")
+    return $rc
+}
+
+#   submenu <label> <preview prefix> <key> <text> [<key> <text> ...]
+# Prints the chosen key, or returns 1 on ESC
+submenu() {
+    local label="$1" prefix="$2" choice
+    shift 2
+    choice="$(
+        printf '%s\t%s\n' "$@" |
+        GITD_COLOR=1 fzf "${FZF_COMMON[@]}" --no-multi --delimiter=$'\t' --with-nth=2 \
+            --border-label=" $label " --no-input --bind='q:abort,j:down,k:up' \
+            --header=$'ENTER choose   ESC back' \
+            --preview-window=right,62%,border-left \
+            --preview="GITD_COLOR=1 '$SELF' __preview $prefix:{1}"
+    )" || return 1
+    echo "${choice%%$'\t'*}"
+}
+
+show_commit() {
+    rule
+    git log -1 --stat --color="$GIT_COLOR" --format='%C(yellow)%h%C(reset) %s %C(dim)(%ar)%C(reset)' "${1:-HEAD}" | sed 's/^/  /'
+    rule
+}
+
+log_lines() {
+    git log --color="$GIT_COLOR" --format="%C(yellow)%h%C(reset) %s %C(dim)(%ar)%C(reset)" "$@" | sed 's/^/    /'
+}
+
+# Before rewriting a commit, warn if a remote already has it
+warn_if_pushed() {
+    local -a on=()
+    mapfile -t on < <(remotes_containing "$1")
+    if [[ ${#on[@]} -gt 0 ]]; then
+        echo "${YELLOW}⚠ This commit is already on: ${on[*]}.${RESET}"
+        echo "${YELLOW}  Changing it means those remotes need a force push afterwards (Sync doctor can do that).${RESET}"
+        confirm_no "Continue anyway?" || { echo "Cancelled."; return 1; }
+    fi
+}
+
+# Tags we have that a remote doesn't. Returns 1 if the remote can't be reached.
+missing_tags() {
+    local remote="$1" theirs
+    theirs="$(git ls-remote --tags --refs "$remote" 2>/dev/null)" || return 1
+    comm -23 <(git tag | sort) <(sed 's#^.*refs/tags/##' <<<"$theirs" | sort)
+}
+
+# ---------------------------------------------------------------------------
+# Sync doctor: get the branch and tags the same on every remote
+# ---------------------------------------------------------------------------
+
+cmd_doctor() {
+    require_repo
+    load_remotes
+
+    local branch remote r ahead behind ref fixes=0 issues=0 interactive=0
+    branch="$(current_branch)" || die "detached HEAD. Switch to a branch first."
+    [[ -t 0 && -t 1 ]] && interactive=1
+
+    FETCH_ARGS=()
+    run_parallel fetch build_fetch || echo "${YELLOW}Some remotes could not be fetched. Checking with what gitd has.${RESET}"
+    echo
+    show_sync
+    echo
+
+    # 1. If remotes have commits we don't, fast-forward to the newest one, as long as the remotes agree
+    local -a newer=()
+    for remote in "${REMOTES[@]}"; do
+        read -r ahead behind <<<"$(compare_remote "$branch" "$remote")"
+        [[ "$ahead" != "missing" && $ahead -eq 0 && $behind -gt 0 ]] && newer+=("$remote")
+    done
+
+    if [[ ${#newer[@]} -gt 0 ]]; then
+        issues=$((issues + 1))
+        local best="${newer[0]}" agree=1
+        for r in "${newer[@]}"; do
+            if git merge-base --is-ancestor "refs/remotes/$best/$branch" "refs/remotes/$r/$branch"; then
+                best="$r"
+            elif ! git merge-base --is-ancestor "refs/remotes/$r/$branch" "refs/remotes/$best/$branch"; then
+                agree=0
+            fi
+        done
+
+        if [[ $agree -eq 1 ]]; then
+            echo "${CYAN}${BOLD}↓ Your $branch is behind $best.${RESET} Commits you don't have:"
+            log_lines "$branch..refs/remotes/$best/$branch"
+            if [[ $interactive -eq 1 ]] && confirm "Fast-forward $branch to $best/$branch?"; then
+                git merge --ff-only "refs/remotes/$best/$branch" && fixes=$((fixes + 1))
+            fi
+        else
+            echo "${RED}${BOLD}⇅ ${newer[*]} have different new commits on $branch.${RESET}"
+            echo "  Pull from each and merge them by hand, then run the doctor again."
+        fi
+        echo
+    fi
+
+    # 2. Remotes that are behind, missing the branch, or diverged
+    local -a lagging=() diverged=()
+    for remote in "${REMOTES[@]}"; do
+        read -r ahead behind <<<"$(compare_remote "$branch" "$remote")"
+        if [[ "$ahead" == "missing" ]]; then
+            lagging+=("$remote")
+        elif [[ $ahead -gt 0 && $behind -eq 0 ]]; then
+            lagging+=("$remote")
+        elif [[ $ahead -gt 0 && $behind -gt 0 ]]; then
+            diverged+=("$remote")
+        fi
+    done
+
+    if [[ ${#lagging[@]} -gt 0 ]]; then
+        issues=$((issues + 1))
+        echo "${YELLOW}${BOLD}↑ Missing commits from your $branch:${RESET} ${lagging[*]}"
+        if [[ $interactive -eq 1 ]] && confirm "Push $branch to ${lagging[*]}?"; then
+            PUSH_ARGS=("$branch"); PUSH_ARGS_NO_UPSTREAM=("$branch")
+            with_remotes "${lagging[*]}" run_parallel push build_push && fixes=$((fixes + 1))
+        fi
+        echo
+    fi
+
+    for remote in "${diverged[@]}"; do
+        issues=$((issues + 1))
+        ref="refs/remotes/$remote/$branch"
+        echo "${RED}${BOLD}⇅ $remote/$branch has diverged from your $branch.${RESET}"
+        echo "  ${BOLD}Only on $remote${RESET} (a force push drops these):"
+        log_lines "$branch..$ref"
+        echo "  ${BOLD}Only on your $branch:${RESET}"
+        log_lines "$ref..$branch"
+        echo "  To keep both sides, pull from $remote and merge instead."
+        if [[ $interactive -eq 1 ]] && confirm_no "Replace $remote/$branch with your $branch (force push)?"; then
+            # The lease makes the push fail if the remote changed since the fetch above
+            PUSH_ARGS=("--force-with-lease=$branch:$(git rev-parse "$ref")" "$branch")
+            PUSH_ARGS_NO_UPSTREAM=("${PUSH_ARGS[@]}")
+            with_remotes "$remote" run_parallel push build_push && fixes=$((fixes + 1))
+        fi
+        echo
+    done
+
+    # 3. Tags
+    if [[ -n "$(git tag)" ]]; then
+        local -a tag_lagging=()
+        local missing
+        echo "${DIM}Checking tags on each remote…${RESET}"
+        for remote in "${REMOTES[@]}"; do
+            if ! missing="$(missing_tags "$remote")"; then
+                echo "  ${YELLOW}?${RESET} $remote: could not list its tags"
+            elif [[ -n "$missing" ]]; then
+                tag_lagging+=("$remote")
+                echo "  ${YELLOW}↑${RESET} $remote is missing: $(tr '\n' ' ' <<<"$missing")"
+            fi
+        done
+        if [[ ${#tag_lagging[@]} -gt 0 ]]; then
+            issues=$((issues + 1))
+            if [[ $interactive -eq 1 ]] && confirm "Push the missing tags to ${tag_lagging[*]}?"; then
+                PUSH_ARGS=(--tags); PUSH_ARGS_NO_UPSTREAM=(--tags)
+                with_remotes "${tag_lagging[*]}" run_parallel push build_push && fixes=$((fixes + 1))
+            fi
+        fi
+        echo
+    fi
+
+    rule
+    if [[ $issues -eq 0 ]]; then
+        echo "${GREEN}${BOLD}✔ All in sync: $branch and the tags match on all ${#REMOTES[@]} remotes.${RESET}"
+    else
+        [[ $fixes -gt 0 ]] && echo
+        show_sync
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# Undo tools
+# ---------------------------------------------------------------------------
+
+undo_amend() {
+    git rev-parse --verify -q HEAD >/dev/null || { echo "There are no commits yet."; return 0; }
+
+    echo "${BOLD}Last commit${RESET}"
+    show_commit
+    if [[ -n "$(git diff --cached --name-only)" ]]; then
+        echo "${BOLD}These staged changes will be added to it:${RESET}"
+        git diff --cached --stat --color="$GIT_COLOR" | sed 's/^/  /'
+        rule
+    fi
+    warn_if_pushed HEAD || return 0
+
+    local subject body msg
+    subject="$(git log -1 --format=%s)"
+    body="$(git log -1 --format=%b)"
+    read -e -r -i "$subject" -p "${BOLD}Message${RESET} (edit, or empty to cancel): " msg
+    [[ -n "$msg" ]] || { echo "Cancelled."; return 0; }
+
+    if [[ -n "$body" ]]; then
+        git commit --amend -m "$msg" -m "$body"
+    else
+        git commit --amend -m "$msg"
+    fi
+}
+
+undo_uncommit() {
+    git rev-parse --verify -q HEAD~1 >/dev/null || { echo "This is the first commit, so there is nothing to go back to."; return 0; }
+
+    echo "${BOLD}Last commit${RESET}"
+    show_commit
+    warn_if_pushed HEAD || return 0
+    confirm "Undo this commit? Its changes stay staged." || { echo "Cancelled."; return 0; }
+    git reset --soft HEAD~1 && echo "${GREEN}Undone. The changes are staged, ready to commit again.${RESET}"
+}
+
+undo_unstage() {
+    local -a files=()
+    mapfile -t files < <(
+        git diff --cached --name-only |
+        fzf "${FZF_COMMON[@]}" --multi --border-label=" Unstage files " \
+            --header=$'TAB select   ENTER unstage   CTRL-A select all   ESC cancel' \
+            --bind=ctrl-a:select-all --preview-window=right,60%,border-left \
+            --preview='git diff --cached --color=always -- {}'
+    )
+    if [[ -z "$(git diff --cached --name-only)" ]]; then
+        echo "Nothing is staged."
+        return 0
+    fi
+    [[ ${#files[@]} -gt 0 ]] || { echo "Cancelled."; return 0; }
+    git restore --staged -- "${files[@]}" && echo "${GREEN}Unstaged ${#files[@]} file(s). The changes are still in the files.${RESET}"
+}
+
+undo_discard() {
+    local -a entries=() picked=() tracked=() untracked=()
+    local entry code path line
+
+    while IFS= read -r -d '' entry; do
+        code="${entry:0:2}"; path="${entry:3}"
+        [[ "$code" == R* || "$code" == C* ]] && IFS= read -r -d '' _
+        # Only files with changes in the working tree, not just staged ones
+        [[ "${code:1:1}" != " " ]] && entries+=("$code"$'\t'"$path")
+    done < <(git status --porcelain=v1 -z --untracked-files=all)
+
+    [[ ${#entries[@]} -gt 0 ]] || { echo "No unstaged changes to discard."; return 0; }
+
+    mapfile -t picked < <(
+        for line in "${entries[@]}"; do
+            code="${line%%$'\t'*}"
+            if [[ "$code" == "??" ]]; then
+                printf '%s??%s\t%s\n' "$MAGENTA" "$RESET" "${line#*$'\t'}"
+            else
+                printf '%s%s%s\t%s\n' "$YELLOW" "$code" "$RESET" "${line#*$'\t'}"
+            fi
+        done | fzf "${FZF_COMMON[@]}" --multi --delimiter=$'\t' --border-label=" Discard changes " \
+            --header=$'TAB select   ENTER discard   CTRL-A select all   ESC cancel\n\nYellow: changed (goes back to the last staged or committed version)\nMagenta: new file (deleted)' \
+            --bind=ctrl-a:select-all --preview-window=right,60%,border-left \
+            --preview='if git ls-files --error-unmatch -- {2} >/dev/null 2>&1; then git diff --color=always -- {2}; else echo "New file, it will be deleted:"; echo; head -200 -- {2}; fi'
+    )
+    [[ ${#picked[@]} -gt 0 ]] || { echo "Cancelled."; return 0; }
+
+    for line in "${picked[@]}"; do
+        if [[ "${line%%$'\t'*}" == "??" ]]; then untracked+=("${line#*$'\t'}"); else tracked+=("${line#*$'\t'}"); fi
+    done
+
+    echo "${BOLD}${RED}This throws away changes. It can't be undone.${RESET}"
+    rule
+    for path in "${tracked[@]}"; do echo "  ${YELLOW}revert${RESET}  $path"; done
+    for path in "${untracked[@]}"; do echo "  ${RED}delete${RESET}  $path"; done
+    rule
+    confirm_no "Discard these changes?" || { echo "Cancelled."; return 0; }
+
+    [[ ${#tracked[@]} -gt 0 ]] && git restore --worktree -- "${tracked[@]}"
+    [[ ${#untracked[@]} -gt 0 ]] && rm -- "${untracked[@]}"
+    echo "${GREEN}Discarded changes in ${#picked[@]} file(s).${RESET}"
+}
+
+undo_revert() {
+    local sha
+    sha="$(
+        git log --color=always --format='%C(yellow)%h%C(reset) %C(dim)%ad%C(reset) %s %C(auto)%d%C(reset)' --date=short |
+        fzf "${FZF_COMMON[@]}" --no-sort --border-label=" Revert a commit " \
+            --header=$'ENTER revert this commit   ESC cancel\nA new commit undoes it, so history is not rewritten. Safe for pushed commits.' \
+            --preview-window=right,60%,border-left \
+            --preview='git show --color=always --stat --patch {1}' |
+        cut -d' ' -f1
+    )"
+    [[ -n "$sha" ]] || { echo "Cancelled."; return 0; }
+
+    echo "${BOLD}Revert this commit${RESET}"
+    show_commit "$sha"
+    confirm "Create a commit that undoes it?" || { echo "Cancelled."; return 0; }
+    git revert --no-edit "$sha" || return 1
+    echo
+    cmd_push
+}
+
+ui_undo() {
+    local key
+    key="$(submenu "Undo" undo \
+        amend    "✎  Amend the last commit" \
+        uncommit "↶  Undo the last commit (keep the changes)" \
+        unstage  "−  Unstage files" \
+        discard  "✕  Discard changes in files" \
+        revert   "⟲  Revert a commit")" || { echo "Cancelled."; return 0; }
+
+    case "$key" in
+        amend)    undo_amend ;;
+        uncommit) undo_uncommit ;;
+        unstage)  undo_unstage ;;
+        discard)  undo_discard ;;
+        revert)   undo_revert ;;
+    esac
+}
+
+# ---------------------------------------------------------------------------
+# Tags
+# ---------------------------------------------------------------------------
+
+# Next version after the newest vX.Y.Z tag, as a suggestion
+suggest_tag() {
+    local last
+    last="$(git tag --list 'v[0-9]*' --sort=-version:refname | head -1)"
+    if [[ "$last" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+        echo "v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))"
+    elif [[ -z "$last" ]]; then
+        echo "v1.0.0"
+    fi
+}
+
+tag_list() {
+    git tag --sort=-creatordate \
+        --format='%(color:yellow)%(refname:short)%(color:reset)'$'\t''%(color:dim)%(creatordate:short)%(color:reset)  %(contents:subject)' \
+        --color="${1:-always}"
+}
+
+tag_create() {
+    git rev-parse --verify -q HEAD >/dev/null || { echo "There are no commits to tag yet."; return 0; }
+
+    echo "${BOLD}The tag goes on this commit${RESET}"
+    show_commit
+
+    local name msg
+    read -e -r -i "$(suggest_tag)" -p "${BOLD}Tag name${RESET} (empty to cancel): " name
+    [[ -n "$name" ]] || { echo "Cancelled."; return 0; }
+    git check-ref-format "refs/tags/$name" || { echo "${RED}'$name' is not a valid tag name.${RESET}"; return 1; }
+    git rev-parse --verify -q "refs/tags/$name" >/dev/null && { echo "${RED}Tag $name already exists.${RESET}"; return 1; }
+
+    read -e -r -i "Release $name" -p "${BOLD}Message${RESET}: " msg
+    [[ -n "$msg" ]] || msg="$name"
+
+    git tag -a "$name" -m "$msg" || return 1
+    echo "${GREEN}Created tag $name.${RESET}"
+    echo
+    if confirm "Push $name to all remotes?"; then
+        echo
+        PUSH_ARGS=("refs/tags/$name"); PUSH_ARGS_NO_UPSTREAM=("refs/tags/$name")
+        run_parallel push build_push
+    fi
+}
+
+tag_browse() {
+    [[ -n "$(git tag)" ]] || { echo "There are no tags yet."; return 0; }
+    tag_list |
+        fzf "${FZF_COMMON[@]}" --no-sort --delimiter=$'\t' --border-label=" Tags " \
+            --header=$'ENTER open in the pager   ESC back to the menu' \
+            --preview-window=right,60%,border-left \
+            --preview='git show --color=always --stat {1}' \
+            --bind='enter:execute(git show {1})' >/dev/null || true
+}
+
+tags_push() {
+    [[ -n "$(git tag)" ]] || { echo "There are no tags yet."; return 0; }
+
+    local remote missing any=0
+    echo "${BOLD}Tags missing on each remote${RESET}"
+    rule
+    for remote in "${REMOTES[@]}"; do
+        if ! missing="$(missing_tags "$remote")"; then
+            printf '  %-12s %s\n' "$remote" "${YELLOW}could not list its tags${RESET}"; any=1
+        elif [[ -n "$missing" ]]; then
+            printf '  %-12s %s\n' "$remote" "${YELLOW}$(tr '\n' ' ' <<<"$missing")${RESET}"; any=1
+        else
+            printf '  %-12s %s\n' "$remote" "${GREEN}has every tag${RESET}"
+        fi
+    done
+    rule
+
+    [[ $any -eq 1 ]] || { echo "${GREEN}Nothing to push.${RESET}"; return 0; }
+    confirm "Push all tags to all remotes?" || { echo "Cancelled."; return 0; }
+    echo
+    PUSH_ARGS=(--tags); PUSH_ARGS_NO_UPSTREAM=(--tags)
+    run_parallel push build_push
+}
+
+tag_delete() {
+    [[ -n "$(git tag)" ]] || { echo "There are no tags yet."; return 0; }
+
+    local name remote
+    local -a on=()
+    name="$(
+        tag_list |
+        fzf "${FZF_COMMON[@]}" --no-sort --delimiter=$'\t' --border-label=" Delete a tag " \
+            --header=$'ENTER delete this tag   ESC cancel' \
+            --preview-window=right,60%,border-left \
+            --preview='git show --color=always --stat {1}' |
+        cut -f1
+    )"
+    [[ -n "$name" ]] || { echo "Cancelled."; return 0; }
+
+    echo "${DIM}Checking which remotes have $name…${RESET}"
+    for remote in "${REMOTES[@]}"; do
+        [[ -n "$(git ls-remote --tags --refs "$remote" "refs/tags/$name" 2>/dev/null)" ]] && on+=("$remote")
+    done
+
+    if [[ ${#on[@]} -gt 0 ]]; then
+        confirm_no "Delete tag $name here and on ${on[*]}?" || { echo "Cancelled."; return 0; }
+    else
+        confirm_no "Delete tag $name? No remote has it." || { echo "Cancelled."; return 0; }
+    fi
+
+    git tag -d "$name" || return 1
+    if [[ ${#on[@]} -gt 0 ]]; then
+        echo
+        PUSH_ARGS=(--delete "refs/tags/$name"); PUSH_ARGS_NO_UPSTREAM=("${PUSH_ARGS[@]}")
+        with_remotes "${on[*]}" run_parallel push build_push
+    fi
+}
+
+ui_tags() {
+    local key
+    key="$(submenu "Tags" tags \
+        create "＋ Create a tag" \
+        browse "☰  Browse tags" \
+        push   "⇡  Push tags to all remotes" \
+        delete "✕  Delete a tag")" || { echo "Cancelled."; return 0; }
+
+    case "$key" in
+        create) tag_create ;;
+        browse) tag_browse ;;
+        push)   tags_push ;;
+        delete) tag_delete ;;
+    esac
+}
+
 # The preview pane next to the menu
 menu_preview() {
     require_repo
@@ -563,6 +1050,19 @@ menu_preview() {
         branch) git branch -vv --color=always ;;
         log)    git log --oneline --graph --decorate --color=always -40 ;;
         remotes) cmd_remotes ;;
+        doctor) show_sync; echo; echo "${DIM}Fetches every remote, then offers to fix what is out of sync:${RESET}"
+                echo "${DIM}  a branch behind, a remote missing commits, a diverged remote, or missing tags.${RESET}" ;;
+        undo)   echo "${BOLD}Last commit${RESET}"; show_commit; git -c color.status=always status --short ;;
+        tags)   [[ -n "$(git tag)" ]] && tag_list "$GIT_COLOR" | head -20 || echo "No tags yet." ;;
+        undo:amend|undo:uncommit) echo "${BOLD}Last commit${RESET}"; show_commit
+                [[ -n "$(git diff --cached --name-only)" && "$1" == "undo:amend" ]] && { echo "${BOLD}Staged, will be added:${RESET}"; git diff --cached --stat --color="$GIT_COLOR"; } ;;
+        undo:unstage) git diff --cached --stat --color="$GIT_COLOR"; [[ -n "$(git diff --cached --name-only)" ]] || echo "Nothing is staged." ;;
+        undo:discard) git diff --stat --color="$GIT_COLOR"; git ls-files --others --exclude-standard | sed "s/^/ ${MAGENTA}new${RESET} /"
+                [[ -n "$(git diff --name-only)$(git ls-files --others --exclude-standard)" ]] || echo "No unstaged changes to discard." ;;
+        undo:revert) log_lines -20 ;;
+        tags:create) echo "${BOLD}Suggested name:${RESET} $(suggest_tag)"; echo; echo "${BOLD}On this commit${RESET}"; show_commit ;;
+        tags:browse|tags:delete) [[ -n "$(git tag)" ]] && tag_list "$GIT_COLOR" | head -40 || echo "No tags yet." ;;
+        tags:push) echo "Checks each remote for missing tags, shows them, then asks."; echo; echo "${BOLD}Local tags:${RESET} $(git tag | wc -l)" ;;
         quit)   echo "Bye." ;;
     esac
 }
@@ -593,8 +1093,11 @@ ui_menu() {
                 push    "⇡  Push to all remotes" \
                 pull    "⇣  Pull (fetch all, then pull)" \
                 fetch   "⟳  Fetch all remotes" \
+                doctor  "✚  Sync doctor" \
                 status  "≡  Status" \
+                undo    "↶  Undo…" \
                 branch  "⎇  Switch branch" \
+                tags    "⚑  Tags…" \
                 log     "☰  Browse history" \
                 remotes "⇄  Remotes" \
                 quit    "✕  Quit" |
@@ -617,6 +1120,9 @@ ui_menu() {
                 pull)    cmd_pull ;;
                 fetch)   cmd_fetch ;;
                 status)  cmd_status ;;
+                doctor)  cmd_doctor ;;
+                undo)    ui_undo ;;
+                tags)    ui_tags ;;
                 branch)  ui_branch ;;
                 log)     ui_log; exit 0 ;;
                 remotes) cmd_remotes ;;
@@ -637,6 +1143,9 @@ case "${1:-}" in
     pull)     shift; cmd_pull "$@" ;;
     status)   shift; cmd_status "$@" ;;
     remotes)  shift; cmd_remotes ;;
+    doctor)   shift; cmd_doctor ;;
+    undo)     shift; require_repo; load_remotes; ui_undo ;;
+    tags)     shift; require_repo; load_remotes; ui_tags ;;
     __preview) shift; menu_preview "$@" ;;
     *)        exec git "$@" ;;
 esac
