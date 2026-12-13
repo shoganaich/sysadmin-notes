@@ -86,6 +86,10 @@ fake_servers() {
     git -C "$seed" push -q "$FAKE_SSH_ROOT/git.wyrmnet.link/me/repo.git" main
 }
 
+# Never reach the network or ask for a login: only local paths and the fake ssh are allowed
+export GIT_ALLOW_PROTOCOL=file:ssh GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=false SSH_ASKPASS=false
+export GIT_SSH_COMMAND="$WORK/fake-ssh" FAKE_SSH_ROOT="$WORK/no-servers"
+
 CURRENT=""
 
 strip() { sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g' | tr '\r' '\n'; }
@@ -629,9 +633,11 @@ test_setup_git_same_as_script() {
 test_setup_remotes_rename() {
     new_setup setup_rename
     fake_servers setup_rename
-    git remote set-url origin "https://github.com/me/repo.git"
     git remote remove forgejo
-    git fetch -q origin 2>/dev/null; git branch -q -u origin/main main 2>/dev/null
+    # Track origin/main first over the fake ssh, then make origin an HTTPS URL for gitd to fix
+    git remote set-url origin "git@github.com:me/repo.git"
+    git fetch -q origin; git branch -q -u origin/main main
+    git remote set-url origin "https://github.com/me/repo.git"
     local out rc; out="$("$GITD" setup remotes 2>&1 </dev/null)"; rc=$?
     expect_eq "exit 0" "$rc" "0"
     expect_eq "origin switched to SSH and renamed" "$(git remote get-url github 2>&1)" "git@github.com:me/repo.git"
