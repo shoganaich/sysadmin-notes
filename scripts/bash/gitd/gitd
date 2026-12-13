@@ -13,25 +13,29 @@
 #   gitd tags         tags menu (create, browse, push, delete)
 #   gitd conflicts    resolve merge or rebase conflicts file by file
 #   gitd clone <repo> clone over SSH and add the mirror remote (owner/repo or a URL)
-#   gitd setup        in a repository: switch origin to SSH and add the mirror remote
+#   gitd setup        set up git and SSH, then (in a repository) the remotes
+#   gitd setup git    global git identity, SSH keys, ~/.ssh/config and commit signing
+#   gitd setup remotes  switch the remote to SSH, name it github, add the mirror remote
 #
 # Anything else goes straight to git: gitd commit -m "..." is git commit -m "...".
 # Naming a remote also goes straight to git: gitd push origin main only pushes to origin.
 #
 # Per-repository settings (optional):
 #   git config dual.remotes "origin forgejo"   remotes to use (default: all)
-#   git config dual.primary origin             remote that gets -u/--set-upstream (default: origin, then github)
+#   git config dual.primary github             remote that gets -u/--set-upstream (default: origin, then github)
 #   git config dual.conventional false         plain commit messages instead of the type/scope helper
 #
 # Clone & set up settings (best set with --global):
 #   dual.cloneHost    host for owner/repo shorthand (default: github.com)
+#   dual.cloneRemote  name of the remote on that host (default: github)
 #   dual.mirrorHost   host of the mirror (default: git.wyrmnet.link)
+#   dual.mirrorPort   SSH port of the mirror, for ~/.ssh/config (default: 222)
 #   dual.mirrorRemote name of the mirror remote (default: forgejo)
 
 set -uo pipefail
 shopt -s extglob
 
-VERSION="2.2.0"
+VERSION="2.3.0"
 SELF="$(realpath "${BASH_SOURCE[0]}")"
 
 # Colours on a terminal, or when the menu's preview pane asks for them. NO_COLOR turns them off.
@@ -41,6 +45,24 @@ if [[ ( -t 1 || -n "${GITD_COLOR:-}" ) && -z "${NO_COLOR:-}" ]]; then
 else
     BOLD=""; DIM=""; RED=""; GREEN=""; YELLOW=""; BLUE=""; MAGENTA=""; CYAN=""; RESET=""
 fi
+# With bracketed paste on (readline's default in a real terminal), read -e keeps only the
+# first line of a paste and drops the rest, so a pasted commit message would be cut short.
+# gitd points readline at a small inputrc that loads yours and turns bracketed paste off.
+gitd_inputrc() {
+    [[ -t 0 ]] || return 0
+    local dir="${XDG_CACHE_HOME:-$HOME/.cache}/gitd" file content include
+    if [[ -n "${INPUTRC:-}" ]]; then include="$INPUTRC"
+    elif [[ -f "$HOME/.inputrc" ]]; then include="$HOME/.inputrc"
+    else include="/etc/inputrc"; fi
+    content="\$include $include"$'\n'"set enable-bracketed-paste off"
+    file="$dir/inputrc"
+    if [[ "$(cat "$file" 2>/dev/null)" != "$content" ]]; then
+        mkdir -p "$dir" 2>/dev/null && printf '%s\n' "$content" >"$file" 2>/dev/null || return 0
+    fi
+    INPUTRC="$file"
+}
+gitd_inputrc
+
 GIT_COLOR="$([[ -n "$RESET" ]] && echo always || echo never)"
 
 die() {
@@ -66,7 +88,9 @@ ${BOLD}Usage:${RESET} gitd [command] [args]
   ${BOLD}tags${RESET}            Tags menu: create, browse, push to all remotes, delete
   ${BOLD}conflicts${RESET}       Resolve merge or rebase conflicts file by file
   ${BOLD}clone${RESET} <repo> [dir]  Clone over SSH and add the $(mirror_remote) mirror (owner/repo or a URL)
-  ${BOLD}setup${RESET}           In a repository: switch origin to SSH and add the $(mirror_remote) mirror
+  ${BOLD}setup${RESET} [-y]      Set up git and SSH, then the remotes if you're in a repository
+  ${BOLD}setup git${RESET} [-y]  Name, email, SSH keys, ~/.ssh/config and commit signing (global)
+  ${BOLD}setup remotes${RESET}   Switch the remote to SSH, name it $(clone_remote), add the $(mirror_remote) mirror
   ${BOLD}help${RESET}            Show this help
 
 Any other command is passed to git unchanged.
@@ -112,7 +136,7 @@ primary_remote_name() {
     local p
     p="$(git config --get dual.primary || true)"
     if is_remote origin; then echo origin
-    elif is_remote github; then echo github
+    elif is_remote "$(clone_remote)"; then clone_remote
     elif [[ -n "$p" ]] && is_remote "$p"; then echo "$p"
     else git remote | head -1
     fi
@@ -149,7 +173,7 @@ load_remotes() {
     PRIMARY="$(git config --get dual.primary || true)"
     if [[ -z "$PRIMARY" ]]; then
         if is_remote origin; then PRIMARY="origin"
-        elif is_remote github; then PRIMARY="github"
+        elif is_remote "$(clone_remote)"; then PRIMARY="$(clone_remote)"
         else PRIMARY="${REMOTES[0]}"; fi
     fi
 
@@ -554,8 +578,10 @@ cmd_remotes() {
 # Interactive menu
 # ---------------------------------------------------------------------------
 
+# fzf runs previews and key bindings with $SHELL. Those commands are bash, so they would
+# break under fish or another shell that isn't POSIX: give fzf this bash instead.
 FZF_COMMON=(--ansi --layout=reverse --border=rounded --height=90% --info=inline-right
-            --pointer=❯ --marker=✚ --color=label:bold,header:dim)
+            --pointer=❯ --marker=✚ --color=label:bold,header:dim --with-shell="$BASH -c")
 
 pause() {
     echo
@@ -1187,18 +1213,94 @@ ui_tags() {
 # Commit message helper (conventional commits)
 # ---------------------------------------------------------------------------
 
+# The editor git would use. "true" or ":" (set by some tools) can't edit anything, so fall back.
+pick_editor() {
+    local editor
+    editor="$(git var GIT_EDITOR 2>/dev/null)"
+    if [[ -z "$editor" || "$editor" == "true" || "$editor" == ":" ]]; then
+        editor="${VISUAL:-${EDITOR:-}}"
+        if [[ -z "$editor" ]]; then
+            for editor in nano vim vi; do command -v "$editor" >/dev/null && break; done
+        fi
+    fi
+    echo "$editor"
+}
+
+# read_text <prompt> [prefill]: reads what you type, or everything you paste, into TEXT.
+# read -e takes the first line of a paste, and the other lines are still waiting in the
+# terminal, so those are collected right after. (This needs bracketed paste off: see gitd_inputrc.)
+read_text() {
+    local line
+    TEXT=""
+    IFS= read -e -r -i "${2:-}" -p "$1" TEXT
+    while IFS= read -r -t 0.05 line; do TEXT+=$'\n'"$line"; done
+    TEXT="${TEXT//$'\r'/}"
+    TEXT="${TEXT%%+($'\n')}"
+}
+
+# Tidies a typed, pasted or edited message: trailing spaces, and blank lines at the start and end
+clean_message() {
+    awk '{ sub(/[ \t\r]+$/, ""); line[NR] = $0 }
+         END { s = 1; while (s <= NR && line[s] == "") s++
+               e = NR; while (e >= s && line[e] == "") e--
+               for (i = s; i <= e; i++) print line[i] }' <<<"$1"
+}
+
+# Opens COMMIT_MSG in the editor. Returns 1 if it comes back empty.
+edit_message() {
+    local file editor
+    local -a editor_cmd=()
+    editor="$(pick_editor)"
+    [[ -n "$editor" ]] || { echo "${YELLOW}No editor found. Set \$EDITOR.${RESET}"; return 0; }
+    read -ra editor_cmd <<<"$editor"
+    file="$(mktemp --suffix=.gitd-msg)"
+    {
+        printf '%s\n\n' "$COMMIT_MSG"
+        echo "# Edit the commit message. Lines starting with # are left out."
+        echo "# An empty message cancels the commit."
+        git diff --cached --stat | sed 's/^/#/'
+    } >"$file"
+    "${editor_cmd[@]}" "$file" </dev/tty >/dev/tty
+    COMMIT_MSG="$(clean_message "$(grep -v '^#' "$file")")"
+    rm -f "$file"
+    [[ -n "$COMMIT_MSG" ]]
+}
+
+# Shows COMMIT_MSG and asks: yes commits, e opens it in the editor, anything else cancels.
+confirm_message() {
+    local answer length
+    while :; do
+        echo
+        echo "${BOLD}Commit message${RESET}"
+        rule
+        sed 's/^/  /' <<<"$COMMIT_MSG"
+        rule
+        length="$(head -1 <<<"$COMMIT_MSG" | wc -m)"; length=$((length - 1))
+        [[ $length -le 72 ]] || echo "${YELLOW}The first line is $length characters. 72 or fewer reads best in git log.${RESET}"
+        read -r -p "${BOLD}Commit with this message?${RESET} [Y/n/e = edit] " answer
+        case "$answer" in
+            ""|[Yy]*) return 0 ;;
+            [Ee]*) edit_message || { echo "The message is empty."; return 1; } ;;
+            *) return 1 ;;
+        esac
+    done
+}
+
 # Builds COMMIT_MSG step by step: type, scope, summary, optional body. Returns 1 if cancelled.
 # git config dual.conventional false switches back to a plain one-line message.
 compose_message() {
     COMMIT_MSG=""
+    local conventional_re='^[a-z]+(\([^)]*\))?!?: '
 
     if [[ "$(git config --get dual.conventional || echo true)" == "false" ]]; then
-        read -e -r -p "${BOLD}Commit message${RESET} (empty to cancel): " COMMIT_MSG
-        [[ -n "$COMMIT_MSG" ]]
+        read_text "${BOLD}Commit message${RESET} (empty to cancel): "
+        COMMIT_MSG="$(clean_message "$TEXT")"
+        [[ -n "$COMMIT_MSG" ]] || return 1
+        confirm_message
         return
     fi
 
-    local type scope summary prefix line body="" length
+    local type scope summary prefix body="" length first rest
     type="$(
         printf '%s\t%s%-9s%s %s%s%s\n' \
             feat     "$GREEN" feat     "$RESET" "$DIM" "A new feature" "$RESET" \
@@ -1212,20 +1314,31 @@ compose_message() {
             build    "$YELLOW" build    "$RESET" "$DIM" "Build system or dependencies" "$RESET" \
             ci       "$YELLOW" ci       "$RESET" "$DIM" "CI configuration" "$RESET" \
             revert   "$RED" revert   "$RESET" "$DIM" "Reverts an earlier commit" "$RESET" \
-            none     "$DIM" none     "$RESET" "$DIM" "Plain message, no type" "$RESET" |
+            none     "$DIM" none     "$RESET" "$DIM" "Plain message, or paste a whole one" "$RESET" \
+            editor   "$DIM" editor   "$RESET" "$DIM" "Write the whole message in your editor" "$RESET" |
         fzf "${FZF_COMMON[@]}" --delimiter=$'\t' --with-nth=2 --border-label=" Commit type " \
             --header=$'Type to filter   ENTER choose   ESC cancel\nThe preview shows earlier commits of this type.' \
             --preview-window=right,55%,border-left \
-            --preview='git log --color=always --format="%C(yellow)%h%C(reset) %s" -n 20 -E --grep="^"{1}"[(:!]"' |
+            --preview='[ {1} = editor ] && echo "Opens your editor with an empty message." || git log --color=always --format="%C(yellow)%h%C(reset) %s" -n 20 -E --grep="^"{1}"[(:!]"' |
         cut -f1
     )"
     [[ -n "$type" ]] || return 1
 
-    if [[ "$type" == "none" ]]; then
-        read -e -r -p "${BOLD}Commit message${RESET} (empty to cancel): " COMMIT_MSG
-        [[ -n "$COMMIT_MSG" ]]
-        return
-    fi
+    case "$type" in
+        none)
+            echo "${DIM}One line, or paste a whole message.${RESET}"
+            read_text "${BOLD}Commit message${RESET} (empty to cancel): "
+            COMMIT_MSG="$(clean_message "$TEXT")"
+            [[ -n "$COMMIT_MSG" ]] || return 1
+            confirm_message
+            return
+            ;;
+        editor)
+            edit_message || return 1
+            confirm_message
+            return
+            ;;
+    esac
 
     # gitd filters the list itself (fzf's fuzzy match would turn "ui" into "build"),
     # and whatever you type is offered first as a new scope
@@ -1240,30 +1353,49 @@ compose_message() {
 
     if [[ "$scope" == "-" ]]; then prefix="$type: "; else prefix="$type($scope): "; fi
 
+    echo "${DIM}Type the summary, or paste a whole message (with or without the prefix).${RESET}"
     summary=""
     while :; do
-        read -e -r -i "$summary" -p "${BOLD}${prefix}${RESET}" summary
-        [[ -n "$summary" ]] || return 1
-        length=$(( ${#prefix} + ${#summary} ))
+        read_text "${BOLD}${prefix}${RESET}" "$summary"
+        summary="$TEXT"
+        [[ -n "${summary//[[:space:]]/}" ]] || return 1
+
+        # A pasted message: first line is the summary, the rest is the body
+        first="${summary%%$'\n'*}"
+        rest=""
+        [[ "$summary" == *$'\n'* ]] && rest="${summary#*$'\n'}"
+
+        # Pasted or typed with its own "type(scope): " prefix: use that instead of adding another
+        if [[ "$first" =~ $conventional_re ]]; then
+            COMMIT_MSG="$first"
+        else
+            COMMIT_MSG="$prefix$first"
+        fi
+        if [[ -n "${rest//[[:space:]]/}" ]]; then
+            COMMIT_MSG+=$'\n\n'"$(clean_message "$rest")"
+            break
+        fi
+
+        length=${#COMMIT_MSG}
         if [[ $length -le 72 ]]; then break; fi
         echo "${YELLOW}The first line is $length characters. 72 or fewer reads best in git log.${RESET}"
         confirm_no "Keep it anyway?" && break
+        summary="$first"
     done
 
-    echo "${DIM}Longer description (optional). Write lines, then an empty line to finish:${RESET}"
-    while IFS= read -e -r line && [[ -n "$line" ]]; do
-        body+="$line"$'\n'
-    done
+    # Only ask for a body when the paste didn't bring one
+    if [[ "$COMMIT_MSG" != *$'\n'* ]]; then
+        echo "${DIM}Longer description (optional). Write or paste lines, then an empty line to finish:${RESET}"
+        while :; do
+            read_text ""
+            [[ -n "$TEXT" ]] || break
+            body+="$TEXT"$'\n'
+        done
+        body="$(clean_message "$body")"
+        [[ -n "$body" ]] && COMMIT_MSG+=$'\n\n'"$body"
+    fi
 
-    COMMIT_MSG="$prefix$summary"
-    [[ -n "$body" ]] && COMMIT_MSG+=$'\n\n'"${body%$'\n'}"
-
-    echo
-    echo "${BOLD}Commit message${RESET}"
-    rule
-    sed 's/^/  /' <<<"$COMMIT_MSG"
-    rule
-    confirm "Commit with this message?"
+    confirm_message
 }
 
 # Scope choices for the commit message helper, filtered by what was typed:
@@ -1373,15 +1505,7 @@ ui_conflicts() {
         return 0
     fi
 
-    # The editor git would use. "true" or ":" (set by some tools) can't edit anything, so fall back.
-    editor="$(git var GIT_EDITOR 2>/dev/null)"
-    if [[ -z "$editor" || "$editor" == "true" || "$editor" == ":" ]]; then
-        editor="${VISUAL:-${EDITOR:-}}"
-        if [[ -z "$editor" ]]; then
-            for editor in nano vim vi; do command -v "$editor" >/dev/null && break; done
-        fi
-    fi
-    read -ra editor_cmd <<<"$editor"
+    read -ra editor_cmd <<<"$(pick_editor)"
     side_labels
 
     while :; do
@@ -1477,6 +1601,8 @@ ours: $OURS_LABEL   theirs: $THEIRS_LABEL" \
 clone_host()    { git config --get dual.cloneHost    || echo "github.com"; }
 mirror_host()   { git config --get dual.mirrorHost   || echo "git.wyrmnet.link"; }
 mirror_remote() { git config --get dual.mirrorRemote || echo "forgejo"; }
+clone_remote()  { git config --get dual.cloneRemote  || echo "github"; }
+mirror_port()   { git config --get dual.mirrorPort   || echo "222"; }
 
 # owner/repo or an HTTPS URL becomes an SSH URL. Anything else is kept as it is.
 normalize_url() {
@@ -1504,7 +1630,8 @@ parse_url() {
     URL_PATH="${URL_PATH%.git}.git"
 }
 
-# Inside a repository: switch origin to SSH and add the mirror remote, testing each first
+# Inside a repository: switch the main remote to SSH, rename origin to github when it's on
+# GitHub, and add the mirror remote. Each new URL is tested first.
 setup_mirror() {
     local origin url new mirror_url name current
     origin="$(primary_remote_name)"
@@ -1523,6 +1650,17 @@ setup_mirror() {
     fi
 
     parse_url "$url" || { echo "${YELLOW}Can't read the host and path from $url. No mirror added.${RESET}"; return 1; }
+
+    # git remote rename also moves the remote-tracking branches and every upstream
+    if [[ "$origin" == "origin" && "$URL_HOST" == "$(clone_host)" && "$(clone_remote)" != "origin" ]]; then
+        if is_remote "$(clone_remote)"; then
+            echo "${YELLOW}?${RESET} origin not renamed: there is already a $(clone_remote) remote"
+        elif git remote rename origin "$(clone_remote)"; then
+            echo "${GREEN}✔${RESET} origin renamed to $(clone_remote)"
+            origin="$(clone_remote)"
+        fi
+    fi
+
     name="$(mirror_remote)"
 
     if [[ "$URL_HOST" == "$(mirror_host)" ]]; then
@@ -1551,14 +1689,285 @@ setup_mirror() {
     fi
 }
 
-cmd_setup() {
+setup_remotes() {
     require_repo
-    echo "${BOLD}${BLUE}gitd${RESET} ${BOLD}setup${RESET} ${DIM}→ SSH remotes and the $(mirror_remote) mirror${RESET}"
+    echo "${BOLD}${BLUE}gitd${RESET} ${BOLD}setup remotes${RESET} ${DIM}→ SSH, $(clone_remote) and the $(mirror_remote) mirror${RESET}"
     rule
     setup_mirror
     rule
     load_remotes
     cmd_remotes
+}
+
+# gitd setup [git|remotes] [-y]
+cmd_setup() {
+    local part="" arg
+    local -a flags=()
+    for arg in "$@"; do
+        case "$arg" in
+            git|remotes) part="$arg" ;;
+            -y|--yes) flags+=(-y) ;;
+            *) die "usage: gitd setup [git|remotes] [-y]" ;;
+        esac
+    done
+
+    case "$part" in
+        git)     setup_git "${flags[@]}" ;;
+        remotes) setup_remotes ;;
+        *)
+            setup_git "${flags[@]}" || return 1
+            if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+                echo
+                setup_remotes
+            fi
+            ;;
+    esac
+}
+
+# ---------------------------------------------------------------------------
+# Git & SSH setup: the same as git-config-scripts/configure-git.sh, but it asks
+# first, with the current values filled in.
+
+# Defaults for a machine that has no git identity yet
+SETUP_NAME="shoganaich"
+SETUP_EMAIL="shoganaich@tutanota.com"
+SSH_BLOCK_BEGIN="# BEGIN SYSADMIN-NOTES GIT CONFIG"
+SSH_BLOCK_END="# END SYSADMIN-NOTES GIT CONFIG"
+
+tilde() { echo "${1/#$HOME/\~}"; }
+untilde() { echo "${1/#\~/$HOME}"; }
+
+# The block gitd and configure-git.sh keep in ~/.ssh/config
+ssh_block() {
+    local key="$1" port
+    port="$(mirror_port)"
+    cat <<EOF
+$SSH_BLOCK_BEGIN
+
+Host $(clone_host)
+    HostName $(clone_host)
+    User git
+    IdentityFile $key
+    IdentitiesOnly yes
+
+Host $(mirror_host)
+    HostName $(mirror_host)
+EOF
+    [[ -z "$port" || "$port" == 22 ]] || echo "    Port $port"
+    cat <<EOF
+    User git
+    IdentityFile $key
+    IdentitiesOnly yes
+
+$SSH_BLOCK_END
+EOF
+}
+
+current_ssh_block() {
+    [[ -f "$HOME/.ssh/config" ]] || return 0
+    sed -n "/^$SSH_BLOCK_BEGIN\$/,/^$SSH_BLOCK_END\$/p" "$HOME/.ssh/config"
+}
+
+# Global settings gitd sets, as "key<TAB>value"
+setup_settings() {
+    local name="$1" email="$2" sign="$3"
+    printf '%s\t%s\n' \
+        user.name "$name" \
+        user.email "$email" \
+        gpg.format ssh \
+        user.signingkey "$sign.pub" \
+        commit.gpgsign true \
+        gpg.ssh.allowedSignersFile "$HOME/.ssh/allowed_signers" \
+        init.defaultBranch main \
+        fetch.prune true \
+        pull.rebase true \
+        rerere.enabled true \
+        color.ui auto
+}
+
+signer_entry() {
+    echo "$1 namespaces=\"git\" $(cut -d' ' -f1,2 "$2.pub")"
+}
+
+# Makes sure a key pair exists, offering to create it. $1 path, $2 what it's for.
+ensure_key() {
+    local key="$1" what="$2"
+    if [[ -f "$key" && -f "$key.pub" ]]; then
+        return 0
+    fi
+    if [[ -f "$key" && ! -f "$key.pub" ]]; then
+        echo "${YELLOW}?${RESET} $(tilde "$key") has no .pub file next to it."
+        if [[ $SETUP_YES -eq 0 ]] && confirm "Recreate $(tilde "$key").pub from the private key?"; then
+            ssh-keygen -y -f "$key" >"$key.pub" && return 0
+        fi
+        return 1
+    fi
+    echo "${YELLOW}?${RESET} The $what key $(tilde "$key") doesn't exist."
+    [[ $SETUP_YES -eq 0 ]] || return 1
+    confirm "Create it now with ssh-keygen (ed25519)?" || return 1
+    mkdir -p "$(dirname "$key")" && chmod 700 "$HOME/.ssh" 2>/dev/null
+    ssh-keygen -t ed25519 -f "$key" -C "git $what" || return 1
+    NEW_KEYS+=("$what:$key")
+}
+
+# What the git setup looks like now, for the menu preview
+setup_git_report() {
+    local name email sign block
+    name="$(git config --global --get user.name || true)"
+    email="$(git config --global --get user.email || true)"
+    sign="$(git config --global --get user.signingkey || true)"
+    block="$(current_ssh_block)"
+    printf '  %-14s %s\n' "Name:" "${name:-${YELLOW}not set${RESET}}"
+    printf '  %-14s %s\n' "Email:" "${email:-${YELLOW}not set${RESET}}"
+    if [[ "$(git config --global --get commit.gpgsign)" == "true" && -n "$sign" ]]; then
+        printf '  %-14s %s\n' "Signing:" "on, $(tilde "$sign")"
+    else
+        printf '  %-14s %s\n' "Signing:" "${YELLOW}off${RESET}"
+    fi
+    if [[ -n "$block" ]]; then
+        printf '  %-14s %s\n' "SSH config:" "$(grep -m1 IdentityFile <<<"$block" | awk '{print $2}' | sed "s|^$HOME|~|") for $(clone_host) and $(mirror_host)"
+    else
+        printf '  %-14s %s\n' "SSH config:" "${YELLOW}no gitd block in ~/.ssh/config${RESET}"
+    fi
+    echo
+    echo "${DIM}Sets your name and email, the SSH key for $(clone_host) and $(mirror_host),${RESET}"
+    echo "${DIM}SSH commit signing, and a few defaults. It shows the changes and asks first.${RESET}"
+}
+
+# Tests the SSH login on both hosts
+test_ssh() {
+    local host out
+    for host in "$(clone_host)" "$(mirror_host)"; do
+        out="$(ssh -T -o BatchMode=yes -o ConnectTimeout=10 "git@$host" 2>&1 </dev/null)"
+        if grep -qi "successfully authenticated" <<<"$out"; then
+            echo "  ${GREEN}✔${RESET} $host"
+        elif grep -qi "host key verification failed" <<<"$out"; then
+            echo "  ${YELLOW}?${RESET} $host: its host key isn't known yet. Run ${BOLD}ssh -T git@$host${RESET} once and accept it."
+        elif grep -qi "permission denied" <<<"$out"; then
+            echo "  ${RED}✘${RESET} $host: the key was refused. Add your authentication key to your account there."
+        else
+            echo "  ${RED}✘${RESET} $host: ${out##*$'\n'}"
+        fi
+    done
+}
+
+setup_git() {
+    local SETUP_YES=0 arg
+    for arg in "$@"; do [[ "$arg" == -y || "$arg" == --yes ]] && SETUP_YES=1; done
+    local interactive=0
+    [[ $SETUP_YES -eq 0 && -t 0 && -t 1 ]] && interactive=1
+
+    local name email auth sign block
+    name="$(git config --global --get user.name || echo "$SETUP_NAME")"
+    email="$(git config --global --get user.email || echo "$SETUP_EMAIL")"
+    sign="$(git config --global --get user.signingkey || true)"
+    sign="${sign%.pub}"; sign="$(untilde "${sign:-$HOME/.ssh/id_gitsigh}")"
+    auth="$(current_ssh_block | grep -m1 IdentityFile | awk '{print $2}')"
+    auth="$(untilde "${auth:-$HOME/.ssh/id_gitauth}")"
+
+    echo "${BOLD}${BLUE}gitd${RESET} ${BOLD}setup git${RESET} ${DIM}→ identity, SSH keys and commit signing (global)${RESET}"
+    rule
+    if [[ $interactive -eq 1 ]]; then
+        echo "${DIM}ENTER keeps the value shown.${RESET}"
+        read -e -r -i "$name" -p "${BOLD}Name:${RESET}  " name
+        read -e -r -i "$email" -p "${BOLD}Email:${RESET} " email
+        read -e -r -i "$(tilde "$auth")" -p "${BOLD}SSH key to log in to $(clone_host) and $(mirror_host):${RESET} " auth
+        read -e -r -i "$(tilde "$sign")" -p "${BOLD}SSH key to sign commits:${RESET} " sign
+        auth="$(untilde "$auth")"; sign="$(untilde "$sign")"
+        [[ -n "$name" && -n "$email" && -n "$auth" && -n "$sign" ]] || { echo "Cancelled: every value is needed."; return 1; }
+        echo
+    fi
+
+    local -a NEW_KEYS=()
+    ensure_key "$auth" authentication || { echo "${RED}No authentication key, so nothing was changed.${RESET}"; return 1; }
+    ensure_key "$sign" signing || { echo "${RED}No signing key, so nothing was changed.${RESET}"; return 1; }
+
+    # Work out what would change
+    local -a changes=() todo_keys=() todo_values=()
+    local key value current
+    while IFS=$'\t' read -r key value; do
+        current="$(git config --global --get "$key" || true)"
+        if [[ "$current" != "$value" ]]; then
+            changes+=("$(printf '%-28s %s → %s' "$key" "${current:-${DIM}(unset)${RESET}}" "$value")")
+            todo_keys+=("$key"); todo_values+=("$value")
+        fi
+    done < <(setup_settings "$name" "$email" "$sign")
+
+    block="$(ssh_block "$auth")"
+    local old_block ssh_change=0 signer
+    old_block="$(current_ssh_block)"
+    if [[ "$old_block" != "$block" ]]; then
+        ssh_change=1
+        if [[ -n "$old_block" ]]; then
+            changes+=("$(printf '%-28s %s' "~/.ssh/config" "update the block for $(clone_host) and $(mirror_host), key $(tilde "$auth")")")
+        else
+            changes+=("$(printf '%-28s %s' "~/.ssh/config" "add a block for $(clone_host) and $(mirror_host), key $(tilde "$auth")")")
+        fi
+    fi
+
+    signer="$(signer_entry "$email" "$sign")"
+    local signer_change=0
+    if ! grep -qxF -- "$signer" "$HOME/.ssh/allowed_signers" 2>/dev/null; then
+        signer_change=1
+        changes+=("$(printf '%-28s %s' "~/.ssh/allowed_signers" "add $email with the signing key")")
+    fi
+
+    if [[ ${#changes[@]} -eq 0 ]]; then
+        echo "${GREEN}✔ Everything is already set up.${RESET}"
+    else
+        echo "${BOLD}Changes${RESET}"
+        printf '  %s\n' "${changes[@]}"
+        rule
+        if [[ $interactive -eq 0 && $SETUP_YES -eq 0 ]]; then
+            echo "${DIM}Not a terminal, so nothing was changed. Run it in a terminal, or add -y.${RESET}"
+            return 0
+        fi
+        if [[ $interactive -eq 1 ]]; then
+            confirm "Apply these changes?" || { echo "Cancelled."; return 0; }
+        fi
+
+        # Permissions ssh insists on
+        chmod 700 "$HOME/.ssh"
+        chmod 600 "$auth" "$sign"
+        chmod 644 "$auth.pub" "$sign.pub"
+
+        local i
+        for i in "${!todo_keys[@]}"; do
+            git config --global "${todo_keys[$i]}" "${todo_values[$i]}"
+        done
+
+        if [[ $ssh_change -eq 1 ]]; then
+            local config="$HOME/.ssh/config" other
+            touch "$config"; chmod 600 "$config"
+            other="$(sed "/^$SSH_BLOCK_BEGIN\$/,/^$SSH_BLOCK_END\$/d" "$config")"
+            # Write through the file, so a symlinked config stays a symlink
+            {
+                [[ -z "${other//[[:space:]]/}" ]] || printf '%s\n\n' "$other"
+                printf '%s\n' "$block"
+            } >"$config"
+        fi
+
+        if [[ $signer_change -eq 1 ]]; then
+            touch "$HOME/.ssh/allowed_signers"; chmod 644 "$HOME/.ssh/allowed_signers"
+            echo "$signer" >>"$HOME/.ssh/allowed_signers"
+        fi
+        echo "${GREEN}✔ Done.${RESET}"
+    fi
+
+    # New keys need adding to both servers before anything works
+    local entry
+    for entry in "${NEW_KEYS[@]}"; do
+        echo
+        echo "${BOLD}New ${entry%%:*} key.${RESET} Add it on $(clone_host) and $(mirror_host) as an ${entry%%:*} key:"
+        echo "  $(cat "${entry#*:}.pub")"
+    done
+
+    if [[ $interactive -eq 1 ]] && command -v ssh >/dev/null; then
+        echo
+        if confirm "Test the SSH login to $(clone_host) and $(mirror_host)?"; then
+            test_ssh
+        fi
+    fi
 }
 
 CLONED_DIR=""
@@ -1591,13 +2000,19 @@ cmd_clone() {
     dir="${dir##*:}"
     [[ ! -e "$dir" ]] || die "$dir already exists here."
 
-    if parse_url "$url" && [[ "$URL_HOST" != "$(mirror_host)" ]]; then
-        mirror_url="git@$(mirror_host):$URL_PATH"
+    local remote_name="origin"
+    if parse_url "$url"; then
+        [[ "$URL_HOST" != "$(mirror_host)" ]] && mirror_url="git@$(mirror_host):$URL_PATH"
+        # Name the remote after its server, unless -o/--origin was given
+        if [[ "$URL_HOST" == "$(clone_host)" && " ${opts[*]} " != *" -o "* && " ${opts[*]} " != *" --origin "* ]]; then
+            remote_name="$(clone_remote)"
+            opts+=(--origin "$remote_name")
+        fi
     fi
 
     echo "${BOLD}${BLUE}gitd${RESET} ${BOLD}clone & set up${RESET}"
     rule
-    printf '  %-9s %s\n' "Clone:" "$url"
+    printf '  %-9s %s %s\n' "Clone:" "$url" "${DIM}as $remote_name${RESET}"
     [[ "$url" != "$repo" ]] && printf '  %-9s %s\n' "" "${DIM}(from $repo)${RESET}"
     if [[ "$dir" == /* ]]; then printf '  %-9s %s\n' "Into:" "$dir"; else printf '  %-9s %s\n' "Into:" "$PWD/$dir"; fi
     if [[ -n "$mirror_url" ]]; then
@@ -1634,6 +2049,7 @@ ui_outside() {
     choice="$(
         printf '%s\t%s\n' \
             clone "⤓  Clone & set up a repository" \
+            gitsetup "⚙  Set up git & SSH" \
             help  "?  Help" \
             quit  "✕  Quit" |
         fzf "${FZF_COMMON[@]}" --no-multi --delimiter=$'\t' --with-nth=2 --border-label=" gitd " \
@@ -1649,6 +2065,7 @@ ui_outside() {
                 cd "$CLONED_DIR" && exec "$SELF"
             fi
             ;;
+        gitsetup) setup_git; pause ;;
         help) usage ;;
     esac
 }
@@ -1666,6 +2083,7 @@ menu_preview() {
         branch) git branch -vv --color=always ;;
         log)    git log --oneline --graph --decorate --color=always -40 ;;
         remotes) cmd_remotes ;;
+        gitsetup) setup_git_report ;;
         doctor) show_sync; echo; echo "${DIM}Fetches every remote, then offers to fix what is out of sync:${RESET}"
                 echo "${DIM}  a branch behind, a remote missing commits, a diverged remote, or missing tags.${RESET}" ;;
         undo)   echo "${BOLD}Last commit${RESET}"; show_commit; git -c color.status=always status --short ;;
@@ -1736,6 +2154,7 @@ ui_menu() {
                 tags    "⚑  Tags…" \
                 log     "☰  Browse history" \
                 remotes "⇄  Remotes" \
+                gitsetup "⚙  Set up git & SSH" \
                 quit    "✕  Quit" |
             GITD_COLOR=1 fzf "${FZF_COMMON[@]}" --no-multi --delimiter=$'\t' --with-nth=2 \
                 --border-label=" gitd " --header="$(menu_header)" --header-first \
@@ -1764,9 +2183,10 @@ ui_menu() {
                 log)     ui_log; exit 0 ;;
                 remotes) cmd_remotes
                          echo
-                         if confirm_no "Run the remote setup (origin over SSH, add the $(mirror_remote) mirror)?"; then
+                         if confirm_no "Run the remote setup (SSH, name it $(clone_remote), add the $(mirror_remote) mirror)?"; then
                              echo; setup_mirror
                          fi ;;
+                gitsetup) setup_git ;;
             esac
         )
         [[ "$key" == "log" ]] || pause
@@ -1793,7 +2213,7 @@ case "${1:-}" in
     conflicts) shift; require_repo; need_ui; cd_top; load_remotes; ui_conflicts ;;
     __scopes) shift; scope_list "${1:-}" ;;
     clone)    shift; cmd_clone "$@" ;;
-    setup)    shift; cmd_setup ;;
+    setup)    shift; cmd_setup "$@" ;;
     __preview) shift; menu_preview "$@" ;;
     __conflict) shift; conflict_preview "$@" ;;
     *)        exec git "$@" ;;

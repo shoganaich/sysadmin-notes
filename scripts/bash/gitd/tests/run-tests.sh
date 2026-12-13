@@ -46,6 +46,46 @@ EOF
 chmod +x "$WORK/fake-editor"
 export EDITOR="$WORK/fake-editor"
 
+# A fake ssh for "remote" URLs: git@host:owner/repo.git is served from $FAKE_SSH_ROOT/host/owner/repo.git
+cat >"$WORK/fake-ssh" <<'EOF'
+#!/usr/bin/env bash
+while [[ "${1:-}" == -* ]]; do
+    case "$1" in -p|-o|-i|-l) shift 2 ;; *) shift ;; esac
+done
+host="${1#*@}"; shift
+eval "set -- $*"
+[[ -d "$FAKE_SSH_ROOT/$host/${2#/}" ]] || { echo "ERROR: Repository not found." >&2; exit 128; }
+exec "$1" "$FAKE_SSH_ROOT/$host/${2#/}"
+EOF
+chmod +x "$WORK/fake-ssh"
+
+# Uses a fresh HOME and global git config, so a test can run the git setup safely
+fresh_home() {
+    export HOME="$WORK/$1-home" GIT_CONFIG_GLOBAL="$WORK/$1-gitconfig"
+    mkdir -p "$HOME"
+    : >"$GIT_CONFIG_GLOBAL"
+}
+
+make_keys() {
+    mkdir -p "$HOME/.ssh"
+    ssh-keygen -q -t ed25519 -N "" -f "$HOME/.ssh/id_gitauth" -C auth
+    ssh-keygen -q -t ed25519 -N "" -f "$HOME/.ssh/id_gitsigh" -C sign
+}
+
+# "Servers" for the fake ssh: github.com and git.wyrmnet.link with me/repo.git
+fake_servers() {
+    export FAKE_SSH_ROOT="$WORK/$1-servers" GIT_SSH_COMMAND="$WORK/fake-ssh"
+    local host
+    for host in github.com git.wyrmnet.link; do
+        mkdir -p "$FAKE_SSH_ROOT/$host/me"
+        git init -q --bare -b main "$FAKE_SSH_ROOT/$host/me/repo.git"
+    done
+    local seed="$WORK/$1-seed"
+    git init -q -b main "$seed" && git -C "$seed" commit -q --allow-empty -m seed
+    git -C "$seed" push -q "$FAKE_SSH_ROOT/github.com/me/repo.git" main
+    git -C "$seed" push -q "$FAKE_SSH_ROOT/git.wyrmnet.link/me/repo.git" main
+}
+
 CURRENT=""
 
 strip() { sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g' | tr '\r' '\n'; }
@@ -355,7 +395,7 @@ test_ui_commit_subdirectory() {
     git config dual.conventional false
     mkdir -p docs; echo d >docs/a.md; echo two >>file.txt
     cd docs || return
-    drive '\r \x01 \r from_a_subfolder\r n\r x q'
+    drive '\r \x01 \r from_a_subfolder\r \r n\r x q'
     expect_eq "commit made from a subfolder" "$(git log -1 --format=%s)" "from_a_subfolder"
     expect_eq "both files in it" "$(git show --name-only --format= HEAD | sort | xargs)" "docs/a.md file.txt"
 }
@@ -521,14 +561,202 @@ test_ui_pull_conflict() {
     expect_in "pull ended with the remote status" "$OUT" "on each remote"
 }
 
+test_setup_git_missing_keys() {
+    fresh_home setup_nokeys
+    local out rc; out="$("$GITD" setup git -y 2>&1 </dev/null)"; rc=$?
+    expect_eq "fails without keys" "$rc" "1"
+    expect_in "says which key is missing" "$out" "id_gitauth doesn't exist"
+    expect_eq "and changes nothing" "$(git config --global --get user.name)" ""
+    check "no ssh config written" test ! -e "$HOME/.ssh/config"
+}
+
+test_setup_git_apply() {
+    fresh_home setup_apply
+    make_keys
+    # An existing ssh config, kept in a dotfiles folder and linked
+    mkdir -p "$HOME/dotfiles"
+    printf 'Host box\n    User me\n' >"$HOME/dotfiles/ssh_config"
+    ln -s "$HOME/dotfiles/ssh_config" "$HOME/.ssh/config"
+    git config --global pull.rebase false
+
+    local out rc
+    out="$("$GITD" setup git 2>&1 </dev/null)"; rc=$?
+    expect_in "without a terminal or -y it only reports" "$out" "nothing was changed"
+    expect_eq "and pull.rebase is untouched" "$(git config --global --get pull.rebase)" "false"
+
+    out="$("$GITD" setup git -y 2>&1 </dev/null)"; rc=$?
+    expect_eq "-y applies" "$rc" "0"
+    expect_in "shows the change" "$out" "pull.rebase"
+    expect_eq "default name" "$(git config --global --get user.name)" "shoganaich"
+    expect_eq "signing key" "$(git config --global --get user.signingkey)" "$HOME/.ssh/id_gitsigh.pub"
+    expect_eq "signing on" "$(git config --global --get commit.gpgsign)" "true"
+    expect_eq "pull.rebase" "$(git config --global --get pull.rebase)" "true"
+    check "ssh config is still a link" test -L "$HOME/.ssh/config"
+    expect_in "other hosts kept" "$(cat "$HOME/.ssh/config")" "Host box"
+    expect_in "forgejo port" "$(cat "$HOME/.ssh/config")" "Port 222"
+    expect_eq "ssh config permissions" "$(stat -c %a "$HOME/dotfiles/ssh_config")" "600"
+    expect_eq "allowed signer added" "$(grep -c 'shoganaich@tutanota.com namespaces="git"' "$HOME/.ssh/allowed_signers")" "1"
+
+    out="$("$GITD" setup git -y 2>&1 </dev/null)"
+    expect_in "second run changes nothing" "$out" "already set up"
+    expect_eq "block written once" "$(grep -c 'BEGIN SYSADMIN-NOTES' "$HOME/.ssh/config")" "1"
+    expect_eq "signer written once" "$(wc -l <"$HOME/.ssh/allowed_signers")" "1"
+
+    out="$("$GITD" __preview gitsetup 2>&1)"
+    expect_in "menu preview shows signing" "$out" "on, ~/.ssh/id_gitsigh.pub"
+}
+
+test_setup_git_same_as_script() {
+    local script; script="$(cd "$(dirname "$GITD")/../git-config-scripts" && pwd)/configure-git.sh"
+    [[ -f "$script" ]] || { pass "configure-git.sh not here, skipped"; return; }
+
+    fresh_home setup_vs_script
+    make_keys
+    "$GITD" setup git -y >/dev/null 2>&1 </dev/null
+    cp "$HOME/.ssh/config" "$WORK/gitd-ssh-config"
+    cp "$GIT_CONFIG_GLOBAL" "$WORK/gitd-gitconfig"
+    bash "$script" >/dev/null 2>&1
+    expect_eq "configure-git.sh writes the same ssh config" "$(diff "$WORK/gitd-ssh-config" "$HOME/.ssh/config" && echo same)" "same"
+    expect_eq "and the same git settings" "$(diff <(sort "$WORK/gitd-gitconfig") <(sort "$GIT_CONFIG_GLOBAL") && echo same)" "same"
+
+    fresh_home setup_vs_script2
+    make_keys
+    bash "$script" >/dev/null 2>&1
+    local out; out="$("$GITD" setup git -y 2>&1 </dev/null)"
+    expect_in "gitd sees the script's setup as done" "$out" "already set up"
+}
+
+test_setup_remotes_rename() {
+    new_setup setup_rename
+    fake_servers setup_rename
+    git remote set-url origin "https://github.com/me/repo.git"
+    git remote remove forgejo
+    git fetch -q origin 2>/dev/null; git branch -q -u origin/main main 2>/dev/null
+    local out rc; out="$("$GITD" setup remotes 2>&1 </dev/null)"; rc=$?
+    expect_eq "exit 0" "$rc" "0"
+    expect_eq "origin switched to SSH and renamed" "$(git remote get-url github 2>&1)" "git@github.com:me/repo.git"
+    check "no origin left" bash -c '! git remote get-url origin'
+    expect_eq "upstream moved to github" "$(git rev-parse --abbrev-ref '@{upstream}')" "github/main"
+    expect_eq "forgejo added" "$(git remote get-url forgejo 2>&1)" "git@git.wyrmnet.link:me/repo.git"
+    out="$("$GITD" setup remotes 2>&1 </dev/null)"
+    expect_in "second run: already set" "$out" "already set"
+
+    # origin elsewhere keeps its name
+    git remote rename github origin
+    git remote set-url origin "git@example.org:me/repo.git"
+    "$GITD" setup remotes >/dev/null 2>&1 </dev/null
+    check "origin not on GitHub keeps its name" git remote get-url origin
+}
+
+test_clone_names_github() {
+    fake_servers clone_github
+    cd "$WORK" || return
+    local out rc; out="$("$GITD" clone me/repo clone-github 2>&1 </dev/null)"; rc=$?
+    expect_eq "clone exit 0" "$rc" "0"
+    expect_eq "remotes are github and forgejo" "$(git -C clone-github remote | sort | xargs)" "forgejo github"
+    expect_eq "main tracks github" "$(git -C clone-github rev-parse --abbrev-ref 'main@{upstream}')" "github/main"
+    out="$("$GITD" clone -o up me/repo clone-o 2>&1 </dev/null)"
+    expect_eq "-o keeps your name" "$(git -C clone-o remote | sort | xargs)" "forgejo up"
+}
+
+test_setup_all_outside_repo() {
+    fresh_home setup_outside
+    make_keys
+    cd "$WORK" || return
+    local out rc; out="$("$GITD" setup -y 2>&1 </dev/null)"; rc=$?
+    expect_eq "gitd setup outside a repo only does git" "$rc" "0"
+    expect_not_in "no remote setup" "$out" "setup remotes"
+    out="$("$GITD" setup nonsense 2>&1)"; rc=$?
+    expect_eq "bad argument fails" "$rc" "1"
+}
+
+test_ui_setup_git() {
+    fresh_home ui_setup_git
+    make_keys
+    cd "$WORK" || return
+    # Name: clear and type a new one, keep the rest, apply, don't test ssh
+    drive '\x15 Jo\x20Doe \r \r \r \r \r n\r' setup git
+    expect_eq "name typed in the prompt" "$(git config --global --get user.name)" "Jo Doe"
+    expect_eq "email prefilled" "$(git config --global --get user.email)" "shoganaich@tutanota.com"
+    expect_in "asked before applying" "$OUT" "Apply these changes?"
+    expect_in "offered the ssh test" "$OUT" "Test the SSH login"
+}
+
+test_ui_commit_paste_bracketed() {
+    new_setup ui_paste_bracketed
+    # A terminal wraps pastes in ESC[200~ … ESC[201~ only when readline asks for it, and then
+    # read -e drops every line after the first. gitd's inputrc must turn that off.
+    local out
+    out="$(TERM=xterm-256color timeout 10 script -qec "bash -c 'source \"$GITD\"; echo \"rc=\$INPUTRC\"; cat \"\$INPUTRC\"; read -e -r -p \"> \" x'" /dev/null </dev/null 2>&1 | strip)"
+    expect_in "gitd uses its own inputrc" "$out" "rc=$HOME/.cache/gitd/inputrc"
+    expect_in "which turns bracketed paste off" "$out" "set enable-bracketed-paste off"
+    expect_in "and still loads the usual one" "$out" "\$include /etc/inputrc"
+
+    echo two >>file.txt
+    drive '\r \x01 \r feat \r gitd \r feat(gitd):\x20set\x20up\x20git\n\nfirst\x20line\nsecond\x20line\n \r n\r x q'
+    expect_eq "pasted subject used as is" "$(git log -1 --format=%s)" "feat(gitd): set up git"
+    expect_eq "pasted body kept" "$(git log -1 --format=%b | xargs)" "first line second line"
+}
+
+test_ui_commit_paste_plain() {
+    new_setup ui_paste_plain
+    echo two >>file.txt
+    # A paste without bracketing: the lines arrive as if typed, each ending in a newline
+    drive '\r \x01 \r feat \r gitd \r set\x20up\x20git\n\nbody\x20here\n \r n\r x q'
+    expect_eq "prefix added to a pasted summary" "$(git log -1 --format=%s)" "feat(gitd): set up git"
+    expect_eq "rest of the paste is the body" "$(git log -1 --format=%b | xargs)" "body here"
+}
+
+test_ui_commit_typed_prefix() {
+    new_setup ui_typed_prefix
+    echo two >>file.txt
+    drive '\r \x01 \r fix \r core \r fix(core):\x20no\x20double\r \r \r n\r x q'
+    expect_eq "a typed prefix isn't doubled" "$(git log -1 --format=%s)" "fix(core): no double"
+}
+
+test_ui_commit_edit() {
+    new_setup ui_commit_edit
+    echo two >>file.txt
+    printf '#!/usr/bin/env bash\nsed -i "1s/.*/fix(core): edited/" "$1"\n' >"$WORK/edit-first-line"
+    chmod +x "$WORK/edit-first-line"
+    export EDITOR="$WORK/edit-first-line"
+    drive '\r \x01 \r fix \r core \r typo\r \r e\r \r n\r x q'
+    expect_eq "e opens the editor and uses its message" "$(git log -1 --format=%s)" "fix(core): edited"
+    expect_eq "comment lines left out" "$(git log -1 --format=%B | grep -c '^#')" "0"
+
+    echo three >>file.txt
+    printf '#!/usr/bin/env bash\nprintf "docs: from the editor\\n\\nwith a body\\n" >"$1"\n' >"$WORK/write-msg"
+    chmod +x "$WORK/write-msg"
+    export EDITOR="$WORK/write-msg"
+    drive '\r \x01 \r editor \r \r n\r x q'
+    expect_eq "editor type writes the whole message" "$(git log -1 --format=%s)" "docs: from the editor"
+    expect_eq "with its body" "$(git log -1 --format=%b | xargs)" "with a body"
+}
+
+test_ui_fish_shell() {
+    local fish; fish="$(command -v fish)" || { pass "fish not installed, skipped"; return; }
+    new_setup ui_fish
+    echo two >>file.txt
+    export SHELL="$fish"
+    # Stage & commit opens a file list whose preview is a bash if/then: fzf must not run it in fish
+    drive '\r \e x q'
+    expect_not_in "file preview isn't run by fish" "$OUT" "fish:"
+    expect_in "the preview shows the diff" "$OUT" "+two"
+    drive 'jjjjjjj \r \e x q'
+    expect_not_in "branch preview isn't run by fish" "$OUT" "fish:"
+}
+
 # ---------------------------------------------------------------------------
 
 UNIT_AND_COMMANDS=(unit_urls push_both push_new_branch push_diverged push_passthrough_and_tags fetch_and_pull
     fetch_one_unreachable remotes_order_and_config github_remote_name slash_in_remote_name passthrough doctor_report_only
-    subdirectory file_named_like_branch no_remotes fresh_repo detached_head clone_local_and_setup help_outside_repo)
+    subdirectory file_named_like_branch no_remotes fresh_repo detached_head clone_local_and_setup help_outside_repo
+    setup_git_missing_keys setup_git_apply setup_git_same_as_script setup_remotes_rename clone_names_github
+    setup_all_outside_repo)
 INTERACTIVE=(ui_commit_subdirectory ui_scope_new_vs_fuzzy ui_unstage_nothing_staged ui_revert_merge_commit
     ui_revert_conflict_offers_helper ui_branch_on_both_remotes ui_doctor_sets_upstream ui_push_force_label
-    ui_doctor_fixes ui_undo_tools ui_tags ui_conflicts ui_pull_conflict)
+    ui_doctor_fixes ui_undo_tools ui_tags ui_conflicts ui_pull_conflict ui_setup_git
+    ui_commit_paste_bracketed ui_commit_paste_plain ui_commit_typed_prefix ui_commit_edit ui_fish_shell)
 
 echo "gitd tests ($("$GITD" --version))"
 

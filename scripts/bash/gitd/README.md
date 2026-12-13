@@ -2,14 +2,15 @@
 
 I keep this repository on GitHub and on my own Forgejo server. Plain git pushes to one remote at a time, so I kept forgetting the second one and the two drifted apart. `gitd` wraps git so that push, fetch and pull go to every remote at once, and it tells me when they don't match.
 
-Run it with no arguments and you get an fzf menu for the things I do most: staging and committing, pushing, undoing mistakes, tags, branches and conflicts. Anything it doesn't handle goes straight to git, so `gitd log` is just `git log`.
+Run it with no arguments and you get an fzf menu for the things I do most: staging and committing, pushing, undoing mistakes, tags, branches and conflicts. It also sets up git itself on a new machine (identity, SSH keys, commit signing) and a repository's remotes. Anything it doesn't handle goes straight to git, so `gitd log` is just `git log`.
 
 ## Requirements
 
 - Bash 5.1+
 - Git
 - [fzf](https://github.com/junegunn/fzf) 0.59+ for the menus. Without it, `gitd push`, `pull`, `fetch` and `status` still work.
-- A repository with one or more remotes. My GitHub + Forgejo setup is in [git-config-scripts](../git-config-scripts/).
+- OpenSSH, for the SSH remotes and keys
+- A repository with one or more remotes. [Setting up](#setting-up) does that for GitHub + Forgejo.
 
 ## Install
 
@@ -39,9 +40,10 @@ Moving around: arrows or `j`/`k`, `ENTER` to pick, `q` or `ESC` to go back. In f
 - **Tags**: create, browse, push, delete.
 - **Browse history**: commits with their diff beside them.
 - **Remotes**: lists them and offers to set them up over SSH.
+- **Set up git & SSH**: see [Setting up](#setting-up).
 - **Resolve conflicts**: only shows up while a merge, rebase, cherry-pick or revert is stuck on conflicts.
 
-Outside a repository, `gitd` only offers to clone one.
+Outside a repository, `gitd` offers to clone one or to set up git.
 
 ## Pushing
 
@@ -95,7 +97,11 @@ Creating a tag suggests the next version after the newest `vX.Y.Z`, makes an ann
 
 Commits from the menu use [conventional commits](https://www.conventionalcommits.org/), like the rest of this repo. You pick the type (`none` gives a plain message), then the scope. The scope list starts with the folders you're committing and scopes you've used before, and anything you type that isn't in the list becomes a new scope. Then you write the summary and an optional body, ending with an empty line. It warns if the first line is over 72 characters and shows the full message before committing.
 
-To turn it off in a repository: `git config dual.conventional false`
+You can also paste a whole message at the summary prompt. The first line becomes the summary, and if it already starts with something like `feat(gitd): ` that prefix is used instead of the one you picked. The rest becomes the body. For a long message, pick `editor` as the type to write it in your editor, or press `e` when gitd shows the message to fix it there.
+
+Pasting only works because gitd turns off bracketed paste for its own prompts (with it on, bash keeps only the first line of a paste). It does that with a small inputrc in `~/.cache/gitd/` that loads your usual one first.
+
+To turn the helper off in a repository: `git config dual.conventional false`
 
 ## Conflicts
 
@@ -124,13 +130,40 @@ gitd clone shoganaich/sysadmin-notes
 
 This clones from GitHub over SSH, then checks whether the same repository exists on Forgejo and adds it as the `forgejo` remote if it does. It also takes full HTTPS or SSH URLs (HTTPS is switched to SSH) and any `git clone` options.
 
-For a repository you already have, `gitd setup` switches it to SSH and adds the Forgejo remote. It does the same job as [`configure-remotes.sh`](../git-config-scripts/).
+The GitHub remote is called `github` instead of `origin`, so each remote is named after its server. Pass `-o <name>` to pick another name.
 
-The hosts and remote name are git settings, so you can change them:
+## Setting up
+
+On a new machine, run:
 
 ```bash
-git config --global dual.cloneHost github.com
+gitd setup
+```
+
+It does two things. You can also run each one on its own.
+
+**`gitd setup git`** sets up git for your user, the same way as [`configure-git.sh`](../git-config-scripts/):
+
+- your name and email
+- the SSH key that logs in to GitHub and Forgejo, in a marked block in `~/.ssh/config` (the rest of the file is left alone, and a symlinked config stays a symlink)
+- SSH commit signing with a second key, and `~/.ssh/allowed_signers`
+- defaults: `main` as the first branch, `pull.rebase`, `fetch.prune`, `rerere`
+
+It asks for each value with the current one filled in, so `ENTER` keeps it. If a key doesn't exist, it offers to create it with `ssh-keygen` and shows the public key to add on both servers. Then it lists only what will change and asks before changing anything. At the end it can test the SSH login to both servers.
+
+`gitd` and `configure-git.sh` write the same thing, so running one after the other changes nothing.
+
+**`gitd setup remotes`**, inside a repository, does what [`configure-remotes.sh`](../git-config-scripts/) does: switches the GitHub remote from HTTPS to SSH, renames it from `origin` to `github`, and adds the `forgejo` remote if the repository exists there. Each new URL is tested first.
+
+`-y` applies the git setup without asking, using the current values. Without a terminal and without `-y`, it only shows what it would change.
+
+The hosts and names are git settings, so you can change them:
+
+```bash
+git config --global dual.cloneHost github.com      # where owner/repo clones from
+git config --global dual.cloneRemote github        # that remote's name
 git config --global dual.mirrorHost git.wyrmnet.link
+git config --global dual.mirrorPort 222            # SSH port, for ~/.ssh/config
 git config --global dual.mirrorRemote forgejo
 ```
 
@@ -147,7 +180,9 @@ gitd doctor              Sync doctor
 gitd undo / tags         those menus
 gitd conflicts           conflict helper
 gitd clone <repo> [dir]  clone & set up
-gitd setup               SSH + Forgejo remote for this repo
+gitd setup [-y]          git & SSH, then this repo's remotes
+gitd setup git [-y]      only the git & SSH part
+gitd setup remotes       only this repo's remotes
 gitd remotes             which remotes are used, and the primary
 gitd <anything else>     git <anything else>
 ```

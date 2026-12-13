@@ -40,6 +40,8 @@ Then add the public keys to each Git host (GitHub and my Forgejo server at `git.
 
 ## Usage
 
+[gitd](../gitd/) does the same setup interactively, asking with the current values filled in: `gitd setup`. These scripts are for machines without gitd or fzf. Both write the same config, so you can mix them.
+
 Run `configure-git.sh` first, because `configure-remotes.sh` needs that SSH setup to test the new URLs.
 
 Configure Git (run once per machine):
