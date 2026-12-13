@@ -24,10 +24,13 @@ An interactive front end for git, the way nala is a front end for apt.
 ```text
 gitd
 install-gitd.sh
+tests/
+└── run-tests.sh
 ```
 
 - `gitd` contains the whole tool.
 - `install-gitd.sh` links `~/.local/bin/gitd` to it.
+- `tests/run-tests.sh` tests `gitd` against throwaway repositories. See [Tests](#tests).
 
 ## Requirements
 
@@ -72,7 +75,7 @@ Run outside a repository, `gitd` opens a smaller menu with [Clone & set up](#clo
 | Sync doctor | Fetch every remote, then fix what is out of sync |
 | Status | `git status`, plus the branch on each remote |
 | Undo… | Amend, undo the last commit, unstage, discard, or revert |
-| Switch branch | Pick a branch with its history beside it, or create one |
+| Switch branch | Pick a branch with its history beside it, or create one. Branches that are only on the remotes are listed too, and switching to one makes a local branch that tracks the primary remote |
 | Tags… | Create, browse, push, or delete tags |
 | Browse history | Scroll through commits with each one's diff beside it. `ENTER` opens it in the pager |
 | Remotes | List the remotes and which one is primary, then offer the remote setup (`origin` over SSH, add the Forgejo mirror) |
@@ -109,7 +112,9 @@ Do you want to continue? [Y/n]
 Then each remote gets a live row with a spinner, which turns into `✔` or `✘` with the time it took, followed by git's own output for each remote.
 
 - A remote that has diverged is marked `diverged, will be rejected` before you push. Use the Sync doctor to fix it.
+- `gitd` works from any folder inside the repository.
 - If a remote fails, the others still finish, and `gitd` exits with an error.
+- With `--force` or `--force-with-lease`, the summary shows which remotes lose commits instead of marking them as rejected.
 - A new branch with no upstream is pushed by name to every remote, and tracks the primary remote afterwards.
 - `-u` only sets the upstream on the primary remote, so the branch doesn't end up tracking whichever remote finished last.
 
@@ -135,7 +140,7 @@ The force push uses `--force-with-lease`, so it fails instead of overwriting any
 | Undo the last commit | Remove it, and keep its changes staged |
 | Unstage files | Pick staged files to unstage. The changes stay in the files |
 | Discard changes in files | Pick files to throw away changes in. New files are deleted. It asks first, with No as the default |
-| Revert a commit | Pick a commit and add a new commit that undoes it, then go to the push summary. Safe for commits that are already pushed |
+| Revert a commit | Pick a commit and add a new commit that undoes it, then go to the push summary. Safe for commits that are already pushed. Merge commits work too, and a revert that conflicts opens the conflict helper |
 
 Amend and Undo the last commit warn you if the commit is already on a remote, because changing it then needs a force push.
 
@@ -153,7 +158,7 @@ Amend and Undo the last commit warn you if the commit is already on a remote, be
 When you commit from the menu, `gitd` builds the message in the [conventional commits](https://www.conventionalcommits.org/) style that this repository uses:
 
 1. **Type**: pick `feat`, `fix`, `docs`, `refactor`, `chore`, and so on from a list with a short description of each. The preview shows earlier commits of that type. `none` writes a plain message instead.
-2. **Scope**: pick one, or type a new one. The list starts with the folders of the staged files, then the scopes used before in this repository, most used first. `(no scope)` leaves it out.
+2. **Scope**: pick one, or type a new one. The list starts with the folders of the staged files, then the scopes used before in this repository, most used first. `(no scope)` leaves it out. As you type, scopes that start with your text come first, then `＋ new scope` with exactly what you typed.
 3. **Summary**: type the rest of the first line after the prefix, for example `fix(gitd): `. If the first line goes over 72 characters, it says so and lets you edit it.
 4. **Body**: optional. Type lines, then an empty line to finish.
 
@@ -249,6 +254,22 @@ The main actions also work as commands, for scripts or quick use:
 
 - Naming a remote goes straight to git, so `gitd push origin main` only pushes to `origin`. `--all`, `--mirror`, and `fetch --all` also go straight to git.
 - When the output isn't a terminal, `gitd` doesn't ask questions, and there are no spinners or colours. The Sync doctor only reports. `NO_COLOR` also turns colours off.
+
+## Tests
+
+`tests/run-tests.sh` runs `gitd` against throwaway repositories in a temporary folder. Two local bare repositories stand in for GitHub and Forgejo, so the tests don't touch the network or your own repositories. Git runs with an empty config of its own, so your settings don't change the results.
+
+```bash
+./tests/run-tests.sh            # everything, about 4 minutes
+./tests/run-tests.sh --quick    # skip the interactive tests, a few seconds
+./tests/run-tests.sh conflicts  # only the tests whose name contains "conflicts"
+```
+
+- The command tests run `gitd` directly and check the repositories afterwards: pushes, fetches, pulls, remotes, the doctor, running from a subfolder, repositories with no remotes or no commits, and more.
+- The interactive tests run `gitd` in a fake terminal with `script`, type keys into the menus, and check what happened: committing, the commit message helper, undo, tags, branches, the doctor, and conflicts.
+- It needs `fzf` and `script` (from util-linux) for the interactive tests.
+
+Run it after changing `gitd`. It exits with an error if any test fails and lists the failures at the end.
 
 ## Settings
 
