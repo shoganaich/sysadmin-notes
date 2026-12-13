@@ -36,7 +36,7 @@ ssh-keygen -t ed25519 -f ~/.ssh/id_gitauth -C "git authentication"
 ssh-keygen -t ed25519 -f ~/.ssh/id_gitsigh -C "git signing"
 ```
 
-Then add the public keys to GitHub: the authentication key as an authentication key, and the signing key as a signing key.
+Then add the public keys to each Git host (GitHub and my Forgejo server at `git.wyrmnet.link`): the authentication key as an authentication key, and the signing key as a signing key.
 
 ## Usage
 
@@ -68,7 +68,7 @@ https://github.com/owner/repo.git -> git@github.com:owner/repo.git
 - Other remotes, branches, and upstreams are left as they are.
 - If `origin` already uses SSH, it changes nothing.
 - It tests the new URL first. If that fails, `origin` is not changed.
-- It doesn't keep custom ports. If a server uses a custom HTTPS or SSH port, the test usually fails and `origin` stays as it was, so set that URL by hand.
+- It doesn't keep custom ports. If a server uses a custom HTTPS or SSH port, the test usually fails and `origin` stays as it was, so set that URL by hand. `git.wyrmnet.link` is the exception: its SSH port is set in the SSH config block, so the plain `git@git.wyrmnet.link:...` URL works.
 
 ## What `configure-git.sh` sets
 
@@ -85,4 +85,5 @@ https://github.com/owner/repo.git -> git@github.com:owner/repo.git
 
 ## Notes
 
+- The SSH config block covers `github.com` and my Forgejo server `git.wyrmnet.link`, which uses SSH on port `222`. Both use the same authentication key.
 - `configure-git.sh` contains my own name and email. Change the variables at the top of the script before using it for another account.
