@@ -56,6 +56,7 @@ Step-by-step procedures written for real support work, with safety checks and es
 | [Shift Log](scripts/powershell/shift-log/) | PowerShell + Batch | Terminal editor for shift reports: planned work, timestamped entries, carry-over of open items to the next shift, and a report ready to copy into a handover |
 | [GPS Locator](scripts/powershell/gps-locator/) | PowerShell + Batch | Reads the latest NMEA fix from a remote computer's GPS log and opens it in Google Maps |
 | [Git Config Scripts](scripts/bash/git-config-scripts/) | Bash | Sets up Git identity, SSH authentication, and SSH commit signing on my Linux machines, and sets up a repository's GitHub and Forgejo remotes over SSH |
+| [SSH Config Scripts](scripts/bash/ssh-config-scripts/) | Bash | Sets up my PC to use my server access key automatically, and on a new VM authorizes that key for every user and hardens the SSH server |
 | [gitd](scripts/bash/gitd/) | Bash + fzf | Interactive git front end that pushes, fetches, and pulls on all remotes at once, keeps them in sync, and has commit message, conflict, undo, tag, and clone tools |
 
 ---
@@ -85,6 +86,7 @@ sysadmin-notes/
     │   └── windows-cleanup/
     └── bash/
         ├── git-config-scripts/
+        ├── ssh-config-scripts/
         └── gitd/
 ```
 

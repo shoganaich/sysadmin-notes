@@ -19,7 +19,7 @@ To study a topic, use the [study prompt](study-prompt.md).
 | 5 | [PowerShell](#5-powershell) | 🟡 In progress | [Service Desk Toolkit](scripts/powershell/servicedesk-toolkit/), [Service Manager](scripts/powershell/service-manager/), [Shift Log](scripts/powershell/shift-log/), [GPS Locator](scripts/powershell/gps-locator/) |
 | 6 | [Git](#6-git) | 🟡 In progress | This repository |
 | 7 | [Entra ID, Intune, and Microsoft 365](#7-entra-id-intune-and-microsoft-365) | ⏭️ Next | |
-| 8 | [Linux administration](#8-linux-administration) | 🟡 Started | [Git config scripts](scripts/bash/git-config-scripts/) |
+| 8 | [Linux administration](#8-linux-administration) | 🟡 Started | [Git config scripts](scripts/bash/git-config-scripts/), [SSH config scripts](scripts/bash/ssh-config-scripts/) |
 | 9 | [Backups and recovery](#9-backups-and-recovery) | ⬜ Not started | |
 | 10 | [Docker](#10-docker) | ⬜ Not started | |
 | 11 | [Monitoring](#11-monitoring) | ⬜ Not started | |
@@ -185,7 +185,7 @@ Most organizations now run hybrid: on-premises AD synced to Entra ID, with devic
 - [ ] SSH: keys, config, hardening
 - [x] Bash scripting with `set -euo pipefail`
 
-**Evidence:** [Git config scripts](scripts/bash/git-config-scripts/)
+**Evidence:** [Git config scripts](scripts/bash/git-config-scripts/), [SSH config scripts](scripts/bash/ssh-config-scripts/)
 
 ### 9. Backups and recovery
 
