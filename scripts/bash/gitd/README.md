@@ -1,43 +1,15 @@
 # gitd
 
-An interactive front end for git, the way nala is a front end for apt.
+I keep this repository on GitHub and on my own Forgejo server. Plain git pushes to one remote at a time, so I kept forgetting the second one and the two drifted apart. `gitd` wraps git so that push, fetch and pull go to every remote at once, and it tells me when they don't match.
 
-`gitd` works on all of a repository's remotes at the same time. I push this repository to GitHub and to my Forgejo server, so one push goes to both, and `gitd` shows me when they drift apart and fixes it.
-
-## What it does
-
-- Opens a menu with a live preview of each action, and a header that shows where each remote stands
-- Stages files with their diff beside them, commits, and pushes in one flow
-- Builds commit messages in the conventional commits style: type, scope, summary, and an optional body
-- Walks you through merge and rebase conflicts file by file, and continues or aborts the operation
-- Clones a repository over SSH and adds the Forgejo mirror in one step
-- Shows a summary of what each remote will get before pushing, and asks first
-- Pushes, fetches, and pulls on every remote in parallel, with a live row per remote
-- Finds and fixes remotes that are out of sync, including diverged ones and missing tags
-- Undoes things: amend, undo the last commit, unstage, discard, revert
-- Creates, browses, pushes, and deletes tags on every remote
-- Switches and creates branches, and browses the history with each commit's diff
-- Passes any other command to git, so `gitd commit -m "..."` is `git commit -m "..."`
-
-## Files
-
-```text
-gitd
-install-gitd.sh
-tests/
-└── run-tests.sh
-```
-
-- `gitd` contains the whole tool.
-- `install-gitd.sh` links `~/.local/bin/gitd` to it.
-- `tests/run-tests.sh` tests `gitd` against throwaway repositories. See [Tests](#tests).
+Run it with no arguments and you get an fzf menu for the things I do most: staging and committing, pushing, undoing mistakes, tags, branches and conflicts. Anything it doesn't handle goes straight to git, so `gitd log` is just `git log`.
 
 ## Requirements
 
-- Bash 5.1 or newer
+- Bash 5.1+
 - Git
-- [fzf](https://github.com/junegunn/fzf), for the menus
-- A repository with one or more remotes. For my GitHub and Forgejo setup, see [Git Config Scripts](../git-config-scripts/)
+- [fzf](https://github.com/junegunn/fzf) 0.59+ for the menus. Without it, `gitd push`, `pull`, `fetch` and `status` still work.
+- A repository with one or more remotes. My GitHub + Forgejo setup is in [git-config-scripts](../git-config-scripts/).
 
 ## Install
 
@@ -45,62 +17,42 @@ tests/
 ./install-gitd.sh
 ```
 
-The installer links `~/.local/bin/gitd` to the script in this repository, so pulling the repository also updates `gitd`. If `~/.local/bin` is not on your `PATH`, it says how to add it. For fish:
+This links `~/.local/bin/gitd` to the script here, so a `git pull` of this repo updates it too. If `~/.local/bin` isn't on your `PATH`, the installer tells you. On fish:
 
 ```bash
 fish_add_path ~/.local/bin
 ```
 
-Remove it with:
-
-```bash
-./install-gitd.sh --uninstall
-```
+To remove it: `./install-gitd.sh --uninstall`
 
 ## The menu
 
-Run `gitd` with no arguments inside a repository.
+Run `gitd` inside a repository. The header shows the branch, how many files changed, and each remote's state: `✔` in sync, `↑2` two commits to push, `↓1` one to pull. The right side previews whatever is highlighted.
 
-The header shows the repository, the branch, the number of changed files, and where each remote stands: `✔` up to date, `↑` commits to push, `↓` commits to pull. While a merge or rebase is stopped on conflicts, it also shows a red warning. The pane on the right previews the highlighted action.
+Moving around: arrows or `j`/`k`, `ENTER` to pick, `q` or `ESC` to go back. In file lists, `TAB` selects a file and `CTRL-A` selects all. `CTRL-C` stops whatever is running and returns to the menu.
 
-Run outside a repository, `gitd` opens a smaller menu with [Clone & set up](#clone--set-up).
+- **Stage & commit**: pick files with their diff beside them, write the message, then go to the push summary.
+- **Push / Pull / Fetch**: on every remote at once, one live line per remote.
+- **Sync doctor**: finds where the remotes disagree and fixes it (see below).
+- **Undo**: amend, undo the last commit, unstage, discard, revert.
+- **Switch branch**: local branches and the ones only on a remote. Picking a remote one makes a local branch that tracks it.
+- **Tags**: create, browse, push, delete.
+- **Browse history**: commits with their diff beside them.
+- **Remotes**: lists them and offers to set them up over SSH.
+- **Resolve conflicts**: only shows up while a merge, rebase, cherry-pick or revert is stuck on conflicts.
 
-| Action | What it does |
-|---|---|
-| Resolve conflicts | Only shown while a merge, rebase, cherry-pick, or revert is stopped on conflicts. See [Conflicts](#conflicts) |
-| Stage & commit | Pick files with their diff beside them, build the message with the [commit message helper](#commit-messages), commit, then go to the push summary |
-| Push to all remotes | Show the push summary, ask, then push to every remote at once |
-| Pull | Fetch every remote at once, then pull from the upstream |
-| Fetch all remotes | Fetch every remote at once |
-| Sync doctor | Fetch every remote, then fix what is out of sync |
-| Status | `git status`, plus the branch on each remote |
-| Undo… | Amend, undo the last commit, unstage, discard, or revert |
-| Switch branch | Pick a branch with its history beside it, or create one. Branches that are only on the remotes are listed too, and switching to one makes a local branch that tracks the primary remote |
-| Tags… | Create, browse, push, or delete tags |
-| Browse history | Scroll through commits with each one's diff beside it. `ENTER` opens it in the pager |
-| Remotes | List the remotes and which one is primary, then offer the remote setup (`origin` over SSH, add the Forgejo mirror) |
-
-### Keys
-
-| Key | Action |
-|---|---|
-| Arrow keys, `j`, `k` | Move |
-| `ENTER` | Choose |
-| `q`, `ESC` | Go back, or quit from the main menu |
-| `TAB` | Select a file in a file list |
-| `CTRL-A` | Select all files in a file list |
-| `CTRL-C` | Stop the running action and go back to the menu |
+Outside a repository, `gitd` only offers to clone one.
 
 ## Pushing
 
-Before pushing, `gitd` shows what will happen on each remote and asks first:
+Before a push, `gitd` shows what each remote is about to get and asks first:
 
 ```text
 Pushing main to 2 remotes (as of the last fetch)
 ════════════════════════════════════════════════════════════════
   Remote:      State:                         Change:
 ════════════════════════════════════════════════════════════════
-  origin       1 to push                      5d17659 → 7a4fb31
+  github       1 to push                      5d17659 → 7a4fb31
   forgejo      1 to push                      5d17659 → 7a4fb31
 ════════════════════════════════════════════════════════════════
 Commits
@@ -109,121 +61,72 @@ Commits
 Do you want to continue? [Y/n]
 ```
 
-Then each remote gets a live row with a spinner, which turns into `✔` or `✘` with the time it took, followed by git's own output for each remote.
+Some things to know:
 
-- A remote that has diverged is marked `diverged, will be rejected` before you push. Use the Sync doctor to fix it.
-- `gitd` works from any folder inside the repository.
-- If a remote fails, the others still finish, and `gitd` exits with an error.
-- With `--force` or `--force-with-lease`, the summary shows which remotes lose commits instead of marking them as rejected.
-- A new branch with no upstream is pushed by name to every remote, and tracks the primary remote afterwards.
-- `-u` only sets the upstream on the primary remote, so the branch doesn't end up tracking whichever remote finished last.
+- If one remote fails, the others still finish, and `gitd` exits with an error.
+- A remote that has diverged shows up as `diverged, will be rejected` before you push. The Sync doctor can fix it.
+- A new branch is pushed to every remote, but only tracks the primary one (`github` here). `-u` works the same way.
+- With `--force` or `--force-with-lease`, the summary shows which remotes will lose commits.
 
 ## Sync doctor
 
-The Sync doctor fetches every remote and compares the current branch and the tags. For each problem it explains what it found and asks before fixing it:
+Fetches everything, compares the branch and the tags on each remote, and offers a fix for each problem:
 
-| Problem | Fix it offers |
-|---|---|
-| Your branch is behind the remotes | Fast-forward your branch, if the remotes agree |
-| The remotes have different new commits | Nothing. It tells you to pull and merge by hand |
-| A remote is missing commits, or the whole branch | Push the branch to that remote only |
-| A remote has diverged from your branch | Show the commits only on each side, then offer a force push. The default answer is No |
-| A remote is missing tags | Push the missing tags to that remote |
-
-The force push uses `--force-with-lease`, so it fails instead of overwriting anything pushed to that remote after the doctor fetched it.
+- **You're behind**: fast-forward, if the remotes agree.
+- **The remotes each have different new commits**: it won't guess. Pull and merge by hand.
+- **A remote is missing commits, the branch, or tags**: push them to that remote only.
+- **A remote has diverged**: it shows the commits on each side and offers a force push, with No as the default. It uses `--force-with-lease`, so anything pushed to that remote in the meantime is safe.
 
 ## Undo
 
-| Action | What it does |
-|---|---|
-| Amend the last commit | Edit its message and add any staged changes to it |
-| Undo the last commit | Remove it, and keep its changes staged |
-| Unstage files | Pick staged files to unstage. The changes stay in the files |
-| Discard changes in files | Pick files to throw away changes in. New files are deleted. It asks first, with No as the default |
-| Revert a commit | Pick a commit and add a new commit that undoes it, then go to the push summary. Safe for commits that are already pushed. Merge commits work too, and a revert that conflicts opens the conflict helper |
+- **Amend**: change the last commit's message and add whatever is staged.
+- **Undo the last commit**: the changes stay staged.
+- **Unstage**: the changes stay in the files.
+- **Discard**: throws changes away and deletes new files. It asks first, with No as the default.
+- **Revert**: a new commit that undoes an old one. This is the safe way to undo something that's already pushed. It works on merge commits too.
 
-Amend and Undo the last commit warn you if the commit is already on a remote, because changing it then needs a force push.
+Amend and undo warn you if the commit is already on a remote, since changing it means a force push.
 
 ## Tags
 
-| Action | What it does |
-|---|---|
-| Create a tag | Suggests the next version after the newest `vX.Y.Z` tag, creates an annotated tag on the current commit, and offers to push it to every remote |
-| Browse tags | Scroll through tags with each one's details beside it |
-| Push tags to all remotes | Shows which tags each remote is missing, then pushes them |
-| Delete a tag | Deletes it here and on every remote that has it, after asking |
+Creating a tag suggests the next version after the newest `vX.Y.Z`, makes an annotated tag, and offers to push it everywhere. Push tags only sends what each remote is missing. Delete removes a tag here and on every remote.
 
 ## Commit messages
 
-When you commit from the menu, `gitd` builds the message in the [conventional commits](https://www.conventionalcommits.org/) style that this repository uses:
+Commits from the menu use [conventional commits](https://www.conventionalcommits.org/), like the rest of this repo. You pick the type (`none` gives a plain message), then the scope. The scope list starts with the folders you're committing and scopes you've used before, and anything you type that isn't in the list becomes a new scope. Then you write the summary and an optional body, ending with an empty line. It warns if the first line is over 72 characters and shows the full message before committing.
 
-1. **Type**: pick `feat`, `fix`, `docs`, `refactor`, `chore`, and so on from a list with a short description of each. The preview shows earlier commits of that type. `none` writes a plain message instead.
-2. **Scope**: pick one, or type a new one. The list starts with the folders of the staged files, then the scopes used before in this repository, most used first. `(no scope)` leaves it out. As you type, scopes that start with your text come first, then `＋ new scope` with exactly what you typed.
-3. **Summary**: type the rest of the first line after the prefix, for example `fix(gitd): `. If the first line goes over 72 characters, it says so and lets you edit it.
-4. **Body**: optional. Type lines, then an empty line to finish.
-
-It then shows the whole message and asks before committing.
-
-```text
-fix(gitd): restore the cursor after Ctrl-C
-
-The spinner hides the cursor, so stopping a push left it hidden.
-```
-
-To write plain one-line messages instead in a repository:
-
-```bash
-git config dual.conventional false
-```
+To turn it off in a repository: `git config dual.conventional false`
 
 ## Conflicts
 
-When a merge, rebase, cherry-pick, or revert stops on conflicts, the menu shows **Resolve conflicts** at the top. `gitd pull` also offers it when a pull stops on conflicts. You can open it directly with `gitd conflicts`.
+When a merge, rebase, cherry-pick or revert stops on conflicts, the menu shows **Resolve conflicts** at the top. `gitd pull` offers it too, and `gitd conflicts` opens it directly.
 
-It lists the conflicted files with how many conflict blocks each one has. The preview shows only the conflict blocks, with line numbers, `ours` in green and `theirs` in yellow, and says what each side is.
+It lists the conflicted files and previews only the conflicting parts, with `ours` in green and `theirs` in yellow.
 
-| Key | Action |
+| Key | |
 |---|---|
-| `ENTER` | Open the file in your editor. When you close it with no markers left, it offers to mark the file resolved |
-| `CTRL-O` | Keep ours for the whole file |
-| `CTRL-T` | Keep theirs for the whole file |
-| `CTRL-R` | Mark the file resolved. It asks first if conflict markers are left |
-| `CTRL-X` | Abort the merge or rebase, after asking. The default answer is No |
-| `ESC` | Go back. The conflicts stay for later |
+| `ENTER` | Edit the file. When you close the editor with no markers left, it offers to mark it resolved |
+| `CTRL-O` / `CTRL-T` | Keep ours / theirs for the whole file |
+| `CTRL-R` | Mark resolved |
+| `CTRL-X` | Abort, after asking |
 
-When the last file is resolved, it offers to continue the operation, using git's default message. If a rebase stops again on the next commit, it offers to keep going.
+Once the last file is resolved, it offers to continue the merge or rebase.
 
-- In a rebase, git swaps the sides: `ours` is the branch you're rebasing onto, and `theirs` is your own commit. The labels in `gitd` follow that, so you don't have to remember it.
-- The editor is the one git uses (`core.editor`, `$VISUAL`, or `$EDITOR`), with nano or vi as a fallback.
+During a rebase git swaps the meaning of ours and theirs: ours is the branch you're rebasing onto, and theirs is your commit. The labels in `gitd` take care of that.
+
+The editor is git's (`core.editor`, `$VISUAL` or `$EDITOR`), with nano or vi as a fallback.
 
 ## Clone & set up
-
-`gitd clone` clones a repository and sets up both remotes in one step:
 
 ```bash
 gitd clone shoganaich/sysadmin-notes
 ```
 
-```text
-gitd clone & set up
-════════════════════════════════════════════════════════════════
-  Clone:    git@github.com:shoganaich/sysadmin-notes.git
-            (from shoganaich/sysadmin-notes)
-  Into:     ~/GIT/sysadmin-notes
-  Mirror:   git@git.wyrmnet.link:shoganaich/sysadmin-notes.git as forgejo, if it exists
-════════════════════════════════════════════════════════════════
-Do you want to continue? [Y/n]
-```
+This clones from GitHub over SSH, then checks whether the same repository exists on Forgejo and adds it as the `forgejo` remote if it does. It also takes full HTTPS or SSH URLs (HTTPS is switched to SSH) and any `git clone` options.
 
-1. It takes `owner/repo` (from GitHub), an HTTPS URL, or an SSH URL. HTTPS URLs are switched to SSH.
-2. It shows where it will clone from and to, and asks.
-3. It clones, then checks whether the same repository exists on the Forgejo server. If it does, it adds it as the `forgejo` remote and fetches it. If it doesn't, it says so, and in a terminal it offers to add the remote anyway, in case the server creates repositories on the first push.
+For a repository you already have, `gitd setup` switches it to SSH and adds the Forgejo remote. It does the same job as [`configure-remotes.sh`](../git-config-scripts/).
 
-Any `git clone` options work too, for example `gitd clone --depth 1 owner/repo`. Outside a repository, running `gitd` with no arguments offers Clone & set up from a menu, and can open `gitd` in the new clone afterwards.
-
-`gitd setup` does the same setup for a repository you already have: it switches `origin` from HTTPS to SSH and adds the `forgejo` remote, testing each first. It does the same job as [`configure-remotes.sh`](../git-config-scripts/).
-
-The hosts and the remote name can be changed, best in your global config:
+The hosts and remote name are git settings, so you can change them:
 
 ```bash
 git config --global dual.cloneHost github.com
@@ -233,54 +136,41 @@ git config --global dual.mirrorRemote forgejo
 
 ## Commands
 
-The main actions also work as commands, for scripts or quick use:
+Everything in the menu also works as a command:
 
-| Command | What it does |
-|---|---|
-| `gitd` | Open the menu |
-| `gitd push [args]` | Show the push summary, ask, then push to every remote in parallel. `-y` skips the question |
-| `gitd fetch [args]` | Fetch from every remote in parallel |
-| `gitd pull [args]` | Fetch from every remote in parallel, then run `git pull` from the upstream |
-| `gitd status [args]` | `git status`, then the current branch on each remote |
-| `gitd doctor` | Run the Sync doctor |
-| `gitd undo` | Open the Undo menu |
-| `gitd tags` | Open the Tags menu |
-| `gitd conflicts` | Open the conflict helper |
-| `gitd clone [options] <repo> [dir]` | Clone & set up |
-| `gitd setup` | Switch `origin` to SSH and add the Forgejo mirror |
-| `gitd remotes` | List the remotes `gitd` uses and which one is primary |
-| `gitd help` | Show the help |
-| `gitd <anything else>` | Run `git <anything else>` |
-
-- Naming a remote goes straight to git, so `gitd push origin main` only pushes to `origin`. `--all`, `--mirror`, and `fetch --all` also go straight to git.
-- When the output isn't a terminal, `gitd` doesn't ask questions, and there are no spinners or colours. The Sync doctor only reports. `NO_COLOR` also turns colours off.
-
-## Tests
-
-`tests/run-tests.sh` runs `gitd` against throwaway repositories in a temporary folder. Two local bare repositories stand in for GitHub and Forgejo, so the tests don't touch the network or your own repositories. Git runs with an empty config of its own, so your settings don't change the results.
-
-```bash
-./tests/run-tests.sh            # everything, about 4 minutes
-./tests/run-tests.sh --quick    # skip the interactive tests, a few seconds
-./tests/run-tests.sh conflicts  # only the tests whose name contains "conflicts"
+```text
+gitd                     menu
+gitd push [-y] [args]    push to every remote (-y: don't ask)
+gitd fetch / pull        on every remote
+gitd status              git status + each remote's branch
+gitd doctor              Sync doctor
+gitd undo / tags         those menus
+gitd conflicts           conflict helper
+gitd clone <repo> [dir]  clone & set up
+gitd setup               SSH + Forgejo remote for this repo
+gitd remotes             which remotes are used, and the primary
+gitd <anything else>     git <anything else>
 ```
 
-- The command tests run `gitd` directly and check the repositories afterwards: pushes, fetches, pulls, remotes, the doctor, running from a subfolder, repositories with no remotes or no commits, and more.
-- The interactive tests run `gitd` in a fake terminal with `script`, type keys into the menus, and check what happened: committing, the commit message helper, undo, tags, branches, the doctor, and conflicts.
-- It needs `fzf` and `script` (from util-linux) for the interactive tests.
+If you name a remote, `gitd` hands the command to git unchanged, so `gitd push github main` only pushes to GitHub. The same goes for `--all` and `--mirror`.
 
-Run it after changing `gitd`. It exits with an error if any test fails and lists the failures at the end.
+When the output isn't a terminal, `gitd` doesn't ask questions, uses no colours, and the doctor only reports. `NO_COLOR` turns colours off too.
 
 ## Settings
 
-By default `gitd` uses all remotes, with `origin` as the primary. Change that per repository:
+By default `gitd` uses every remote. The primary one, which branches track, is `origin`, then `github`, then whichever comes first. To change that for a repository:
 
 ```bash
-git config dual.remotes "origin forgejo"
-git config dual.primary origin
+git config dual.remotes "github forgejo"   # which remotes, in this order
+git config dual.primary github
 ```
 
-- `dual.remotes` sets which remotes to use, and in which order.
-- `dual.primary` sets which remote becomes the upstream. Without it, `gitd` uses `origin`, then `github`, then the first remote.
-- `dual.conventional false` turns off the commit message helper.
-- `dual.cloneHost`, `dual.mirrorHost`, and `dual.mirrorRemote` are for [Clone & set up](#clone--set-up).
+## Tests
+
+```bash
+./tests/run-tests.sh            # everything, about 4 minutes
+./tests/run-tests.sh --quick    # skip the menu tests, a few seconds
+./tests/run-tests.sh conflicts  # only tests with "conflicts" in the name
+```
+
+The tests use throwaway repositories, with two local bare repos playing GitHub and Forgejo, and a blank git config, so they never touch the network, your repos or your settings. The menu tests type keys into `gitd` through `script` (util-linux), so those need fzf and `script`. I run them after every change to `gitd`.
