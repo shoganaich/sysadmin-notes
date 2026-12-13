@@ -29,7 +29,7 @@ export GIT_CONFIG_GLOBAL="$WORK/gitconfig"
 export GIT_CONFIG_NOSYSTEM=1
 export HOME="$WORK/home"
 mkdir -p "$HOME"
-unset GIT_EDITOR VISUAL FZF_DEFAULT_OPTS FZF_DEFAULT_COMMAND NO_COLOR GITD_COLOR
+unset GIT_EDITOR VISUAL FZF_DEFAULT_OPTS FZF_DEFAULT_COMMAND NO_COLOR GITD_COLOR XDG_CACHE_HOME INPUTRC
 git config --global user.name "Test"
 git config --global user.email "test@example.com"
 git config --global init.defaultBranch main
@@ -665,6 +665,61 @@ test_clone_names_github() {
     expect_eq "-o keeps your name" "$(git -C clone-o remote | sort | xargs)" "forgejo up"
 }
 
+test_init_new_repo() {
+    fake_servers init_new
+    git config --global dual.owner me
+    # "fresh" exists, empty, on both servers; "half" only on github
+    git init -q --bare -b main "$FAKE_SSH_ROOT/github.com/me/fresh.git"
+    git init -q --bare -b main "$FAKE_SSH_ROOT/git.wyrmnet.link/me/fresh.git"
+    git init -q --bare -b main "$FAKE_SSH_ROOT/github.com/me/half.git"
+    mkdir -p "$WORK/init-new" && cd "$WORK/init-new" || return
+
+    local out rc; out="$("$GITD" init fresh 2>&1 </dev/null)"; rc=$?
+    expect_eq "init exit 0" "$rc" "0"
+    check "folder named after the repository" test -d fresh/.git
+    expect_eq "on main" "$(git -C fresh symbolic-ref --short HEAD)" "main"
+    expect_eq "remotes are github and forgejo" "$(git -C fresh remote | sort | xargs)" "forgejo github"
+    expect_eq "github URL" "$(git -C fresh remote get-url github)" "git@github.com:me/fresh.git"
+    expect_eq "forgejo URL" "$(git -C fresh remote get-url forgejo)" "git@git.wyrmnet.link:me/fresh.git"
+    expect_in "says the server repositories are empty" "$out" "Found, and empty"
+
+    (cd fresh && git commit -q --allow-empty -m first && "$GITD" push -y >/dev/null 2>&1)
+    expect_eq "first push reaches github" "$(sha "$FAKE_SSH_ROOT/github.com/me/fresh.git")" "$(sha fresh)"
+    expect_eq "first push reaches forgejo" "$(sha "$FAKE_SSH_ROOT/git.wyrmnet.link/me/fresh.git")" "$(sha fresh)"
+    expect_eq "main tracks github after it" "$(git -C fresh rev-parse --abbrev-ref 'main@{upstream}')" "github/main"
+
+    out="$(cd fresh && "$GITD" init 2>&1 </dev/null)"; rc=$?
+    expect_eq "running it again in the repository works" "$rc" "0"
+    expect_in "remotes already set" "$out" "already set"
+
+    out="$("$GITD" init half 2>&1 </dev/null)"
+    expect_in "warns when the mirror doesn't exist" "$out" "is not on git.wyrmnet.link"
+    expect_eq "the remote is added anyway" "$(git -C half remote | sort | xargs)" "forgejo github"
+
+    out="$("$GITD" init repo 2>&1 </dev/null)"
+    expect_in "warns when the server already has commits" "$out" "already has commits"
+
+    out="$("$GITD" init someone/thing elsewhere 2>&1 </dev/null)"
+    expect_eq "owner and folder from the arguments" "$(git -C elsewhere remote get-url github)" "git@github.com:someone/thing.git"
+
+    mkdir here && out="$(cd here && "$GITD" init 2>&1 </dev/null)"
+    expect_eq "no arguments uses this folder and its name" "$(git -C here remote get-url forgejo)" "git@git.wyrmnet.link:me/here.git"
+
+    out="$("$GITD" init 'bad name' 2>&1 </dev/null)"; rc=$?
+    expect_eq "an invalid name fails" "$rc" "1"
+    check "and creates nothing" test ! -e 'bad name'
+
+    git init -q withorigin && git -C withorigin remote add origin "$WORK/nowhere.git"
+    out="$(cd withorigin && "$GITD" init 2>&1 </dev/null)"; rc=$?
+    expect_eq "a repository with other remotes is refused" "$rc" "1"
+    expect_in "and points to setup remotes" "$out" "gitd setup remotes"
+
+    out="$("$GITD" init --bare bare.git 2>&1 </dev/null)"
+    expect_eq "git init options go to git" "$(git -C bare.git rev-parse --is-bare-repository)" "true"
+
+    out="$("$GITD" help 2>&1)"
+    expect_in "help lists init" "$out" "init"
+}
 test_setup_all_outside_repo() {
     fresh_home setup_outside
     make_keys
@@ -688,6 +743,16 @@ test_ui_setup_git() {
     expect_in "offered the ssh test" "$OUT" "Test the SSH login"
 }
 
+test_ui_init_from_menu() {
+    fake_servers ui_init
+    git config --global dual.owner me
+    mkdir -p "$WORK/ui-init" && cd "$WORK/ui-init" || return
+    # Outside a repository: down to "New repository", a name, yes, then don't open gitd in it
+    drive 'j \r menu-made\r \r n\r'
+    expect_in "the menu offers it" "$OUT" "New repository with the remotes"
+    check "the repository was created" test -d menu-made/.git
+    expect_eq "with both remotes" "$(git -C menu-made remote | sort | xargs)" "forgejo github"
+}
 test_ui_commit_paste_bracketed() {
     new_setup ui_paste_bracketed
     # A terminal wraps pastes in ESC[200~ … ESC[201~ only when readline asks for it, and then
@@ -782,11 +847,11 @@ UNIT_AND_COMMANDS=(unit_urls unit_answers push_both push_new_branch push_diverge
     fetch_one_unreachable remotes_order_and_config github_remote_name slash_in_remote_name passthrough doctor_report_only
     subdirectory file_named_like_branch no_remotes fresh_repo detached_head clone_local_and_setup help_outside_repo
     setup_git_missing_keys setup_git_apply setup_git_same_as_script setup_remotes_rename clone_names_github
-    setup_all_outside_repo)
+    setup_all_outside_repo init_new_repo)
 INTERACTIVE=(ui_commit_subdirectory ui_scope_new_vs_fuzzy ui_unstage_nothing_staged ui_revert_merge_commit
     ui_revert_conflict_offers_helper ui_branch_on_both_remotes ui_doctor_sets_upstream ui_push_force_label
     ui_doctor_fixes ui_undo_tools ui_tags ui_conflicts ui_pull_conflict ui_setup_git
-    ui_commit_paste_bracketed ui_commit_paste_plain ui_commit_typed_prefix ui_commit_edit ui_fish_shell ui_push_arrow_key)
+    ui_init_from_menu ui_commit_paste_bracketed ui_commit_paste_plain ui_commit_typed_prefix ui_commit_edit ui_fish_shell ui_push_arrow_key)
 
 echo "gitd tests ($("$GITD" --version))"
 

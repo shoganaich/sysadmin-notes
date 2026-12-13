@@ -43,7 +43,7 @@ Moving around: arrows or `j`/`k`, `ENTER` to pick, `q` or `ESC` to go back. In f
 - **Set up git & SSH**: see [Setting up](#setting-up).
 - **Resolve conflicts**: only shows up while a merge, rebase, cherry-pick or revert is stuck on conflicts.
 
-Outside a repository, `gitd` offers to clone one or to set up git.
+Outside a repository, `gitd` offers to clone one, start a new one, or set up git.
 
 ## Pushing
 
@@ -132,6 +132,29 @@ This clones from GitHub over SSH, then checks whether the same repository exists
 
 The GitHub remote is called `github` instead of `origin`, so each remote is named after its server. Pass `-o <name>` to pick another name.
 
+## New repository
+
+```bash
+gitd init my-project
+```
+
+This creates the folder `my-project`, runs `git init` on `main`, and adds both remotes for the same owner and name:
+
+```text
+github   git@github.com:shoganaich/my-project.git
+forgejo  git@git.wyrmnet.link:shoganaich/my-project.git
+```
+
+It doesn't create the repositories on the servers. Make them in each web UI, empty (no README or licence, so the first push isn't rejected). `gitd init` checks both and says which one is missing, already has commits, or is ready. The remotes are added either way.
+
+After the first commit, `gitd push` pushes to both, and `main` tracks `github` from then on.
+
+- `gitd init` with no name works on the current folder and uses its name.
+- `gitd init owner/name` uses another owner. The default is the `dual.owner` setting, or your git `user.name`.
+- `gitd init name dir` puts it in another folder.
+- In a repository that already exists, it only adds the missing remotes. If the repository has other remotes, such as `origin`, use `gitd setup remotes`.
+- `git init` options, like `--bare`, go straight to git.
+
 ## Setting up
 
 On a new machine, run:
@@ -165,6 +188,7 @@ git config --global dual.cloneRemote github        # that remote's name
 git config --global dual.mirrorHost git.wyrmnet.link
 git config --global dual.mirrorPort 222            # SSH port, for ~/.ssh/config
 git config --global dual.mirrorRemote forgejo
+git config --global dual.owner shoganaich         # owner for gitd init (default: user.name)
 ```
 
 ## Commands
@@ -180,6 +204,7 @@ gitd doctor              Sync doctor
 gitd undo / tags         those menus
 gitd conflicts           conflict helper
 gitd clone <repo> [dir]  clone & set up
+gitd init [name] [dir]   new repository with both remotes
 gitd setup [-y]          git & SSH, then this repo's remotes
 gitd setup git [-y]      only the git & SSH part
 gitd setup remotes       only this repo's remotes

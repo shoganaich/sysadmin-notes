@@ -35,7 +35,7 @@
 set -uo pipefail
 shopt -s extglob
 
-VERSION="2.3.0"
+VERSION="2.4.0"
 SELF="$(realpath "${BASH_SOURCE[0]}")"
 
 # Colours on a terminal, or when the menu's preview pane asks for them. NO_COLOR turns them off.
@@ -88,6 +88,7 @@ ${BOLD}Usage:${RESET} gitd [command] [args]
   ${BOLD}tags${RESET}            Tags menu: create, browse, push to all remotes, delete
   ${BOLD}conflicts${RESET}       Resolve merge or rebase conflicts file by file
   ${BOLD}clone${RESET} <repo> [dir]  Clone over SSH and add the $(mirror_remote) mirror (owner/repo or a URL)
+  ${BOLD}init${RESET} [name] [dir]  New repository with the $(clone_remote) and $(mirror_remote) remotes ([owner/]name)
   ${BOLD}setup${RESET} [-y]      Set up git and SSH, then the remotes if you're in a repository
   ${BOLD}setup git${RESET} [-y]  Name, email, SSH keys, ~/.ssh/config and commit signing (global)
   ${BOLD}setup remotes${RESET}   Switch the remote to SSH, name it $(clone_remote), add the $(mirror_remote) mirror
@@ -1990,6 +1991,7 @@ setup_git() {
 }
 
 CLONED_DIR=""
+INIT_DIR=""
 
 cmd_clone() {
     local repo="" dir="" url mirror_url="" arg
@@ -2059,6 +2061,114 @@ cmd_clone() {
     echo "${GREEN}${BOLD}✔ Ready.${RESET} cd $dir, then run gitd."
 }
 
+# The owner for new repositories: dual.owner, or the git user name
+init_owner() { git config --get dual.owner || git config --get user.name || true; }
+
+# gitd init [owner/]name [directory]: a new repository with the clone and mirror remotes.
+# The repositories on the servers aren't created: make them, empty, in each web UI.
+cmd_init() {
+    local name="" dir="" arg owner target abs branch existing=0 url current out
+    local usage="usage: gitd init [[owner/]name] [directory]"
+
+    for arg in "$@"; do
+        case "$arg" in
+            # git init options (--bare, --template, ...) go to git unchanged
+            -*) exec git init "$@" ;;
+            *) if [[ -z "$name" ]]; then name="$arg"; elif [[ -z "$dir" ]]; then dir="$arg"; else die "$usage"; fi ;;
+        esac
+    done
+
+    if [[ -z "$name" && -z "$dir" && -t 0 && -t 1 ]]; then
+        echo "${DIM}A name creates that folder here. Empty uses this folder: $(basename "$PWD")${RESET}"
+        read -e -r -p "${BOLD}Repository name${RESET} [owner/]name: " name
+    fi
+
+    # Like git init: a name with no directory creates a folder of that name, nothing uses this one
+    if [[ -n "$dir" ]]; then target="$dir"
+    elif [[ -n "$name" ]]; then target="${name##*/}"
+    else target="."; fi
+
+    # The folder is only created after the question, so cancelling leaves nothing behind
+    abs="$(realpath -m -- "$target")"
+    [[ ! -e "$abs" || -d "$abs" ]] || die "$target exists and is not a folder"
+
+    if [[ "$name" == */* ]]; then owner="${name%%/*}"; name="${name#*/}"; else owner="$(init_owner)"; fi
+    [[ -n "$name" ]] || name="$(basename "$abs")"
+    name="${name%.git}"
+    [[ -n "$owner" ]] || die "no owner for the remotes: set one with git config --global dual.owner <name>"
+    [[ "$owner" =~ ^[A-Za-z0-9_.-]+$ ]] || die "'$owner' is not a valid owner name"
+    [[ "$name" =~ ^[A-Za-z0-9_.-]+$ ]] || die "'$name' is not a valid repository name (letters, digits, - _ . only)"
+
+    if [[ "$(git -C "$abs" rev-parse --show-toplevel 2>/dev/null)" == "$abs" ]]; then
+        existing=1
+        branch="$(git -C "$abs" symbolic-ref --quiet --short HEAD || echo "?")"
+        local other
+        other="$(git -C "$abs" remote | grep -vxF -e "$(clone_remote)" -e "$(mirror_remote)" | head -1)"
+        [[ -z "$other" ]] || die "this repository already has the remote '$other'. Use gitd setup remotes to set it up."
+    else
+        branch="$(git config --get init.defaultBranch || echo main)"
+    fi
+
+    local -a names=("$(clone_remote)" "$(mirror_remote)")
+    local -a urls=("git@$(clone_host):$owner/$name.git" "git@$(mirror_host):$owner/$name.git")
+
+    echo "${BOLD}${BLUE}gitd${RESET} ${BOLD}init & set up${RESET}"
+    rule
+    if [[ $existing -eq 1 ]]; then
+        printf '  %-9s %s %s\n' "Folder:" "$abs" "${DIM}already a repository, only the remotes are added${RESET}"
+    else
+        printf '  %-9s %s\n' "Folder:" "$abs"
+        printf '  %-9s %s\n' "Branch:" "$branch"
+    fi
+    local i
+    for i in 0 1; do
+        printf '  %-9s %s\n' "${names[$i]}:" "${urls[$i]}"
+    done
+    rule
+    if [[ -t 0 && -t 1 ]]; then
+        confirm || { echo "Abort."; return 1; }
+    fi
+
+    if [[ $existing -eq 0 ]]; then
+        mkdir -p -- "$abs" || die "can't create $abs"
+        git -C "$abs" init -q -b "$branch" || return 1
+        echo "${GREEN}✔${RESET} Empty repository created on $branch"
+    fi
+
+    for i in 0 1; do
+        url="${urls[$i]}"
+        current="$(git -C "$abs" remote get-url "${names[$i]}" 2>/dev/null || true)"
+        if [[ "$current" == "$url" ]]; then
+            echo "${GREEN}✔${RESET} ${names[$i]} is already set: $url"
+        elif [[ -n "$current" ]]; then
+            echo "${YELLOW}?${RESET} ${names[$i]} left as it is: it already points to $current"
+            continue
+        else
+            git -C "$abs" remote add "${names[$i]}" "$url"
+            echo "${GREEN}✔${RESET} ${names[$i]} added: $url"
+        fi
+
+        # Only a check: the remote stays either way, ready for when the repository exists
+        if ! out="$(git -C "$abs" ls-remote "$url" 2>/dev/null)"; then
+            local host="${url#git@}"
+            echo "  ${YELLOW}$owner/$name is not on ${host%%:*} yet, or it can't be reached.${RESET}"
+            echo "  ${DIM}Create it there, empty (no README or licence), before the first push.${RESET}"
+        elif [[ -n "$out" ]]; then
+            echo "  ${YELLOW}It already has commits. Fetch and merge them before you push, or use gitd clone instead.${RESET}"
+        else
+            echo "  ${DIM}Found, and empty: ready for the first push.${RESET}"
+        fi
+    done
+
+    INIT_DIR="$abs"
+    echo
+    if [[ "$abs" == "$PWD" ]]; then
+        echo "${GREEN}${BOLD}✔ Ready.${RESET} Make the first commit, then gitd push."
+    else
+        echo "${GREEN}${BOLD}✔ Ready.${RESET} cd $target, make the first commit, then gitd push."
+    fi
+}
+
 # The menu outside a repository
 ui_outside() {
     command -v fzf >/dev/null || die "not inside a Git repository (and the menu needs fzf)."
@@ -2068,6 +2178,7 @@ ui_outside() {
     choice="$(
         printf '%s\t%s\n' \
             clone "⤓  Clone & set up a repository" \
+            init  "✚  New repository with the remotes" \
             gitsetup "⚙  Set up git & SSH" \
             help  "?  Help" \
             quit  "✕  Quit" |
@@ -2082,6 +2193,12 @@ ui_outside() {
             cmd_clone || return 1
             if [[ -n "$CLONED_DIR" ]] && confirm "Open gitd in it now?"; then
                 cd "$CLONED_DIR" && exec "$SELF"
+            fi
+            ;;
+        init)
+            cmd_init || return 1
+            if [[ -n "$INIT_DIR" ]] && confirm "Open gitd in it now?"; then
+                cd "$INIT_DIR" && exec "$SELF"
             fi
             ;;
         gitsetup) setup_git; pause ;;
@@ -2232,6 +2349,7 @@ case "${1:-}" in
     conflicts) shift; require_repo; need_ui; cd_top; load_remotes; ui_conflicts ;;
     __scopes) shift; scope_list "${1:-}" ;;
     clone)    shift; cmd_clone "$@" ;;
+    init)     shift; cmd_init "$@" ;;
     setup)    shift; cmd_setup "$@" ;;
     __preview) shift; menu_preview "$@" ;;
     __conflict) shift; conflict_preview "$@" ;;
