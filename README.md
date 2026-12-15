@@ -46,6 +46,13 @@ Step-by-step procedures written for real support work, with safety checks and es
 | [Network Port Cheatsheet](windows/network-port-cheatsheet.md) | Common ports for AD, DNS, DHCP, remote support, and infrastructure, plus PowerShell port tests |
 | [Common Windows Commands](windows/common-commands.md) | Quick command reference |
 
+### Linux procedures
+
+| Procedure | Use it when |
+|---|---|
+| [Arch / CachyOS Update Troubleshooting](linux/procedures/arch-update-troubleshooting.md) | An update gets blocked, pacman says an old package is "newer", or kernel updates show NVIDIA errors |
+| [Laptop Fan Control with NBFC](linux/procedures/laptop-fan-control-nbfc.md) | Laptop fan control doesn't work, there's no config for your model, or a fan follows the wrong temperature |
+
 ### Scripts
 
 | Script | Language | What it does |
@@ -77,6 +84,10 @@ sysadmin-notes/
 │       ├── winre-uefi-recovery.md
 │       ├── winre-uefi-advanced-troubleshooting.md
 │       └── remote-explorer-restart.md
+├── linux/
+│   └── procedures/
+│       ├── arch-update-troubleshooting.md
+│       └── laptop-fan-control-nbfc.md
 └── scripts/
     ├── powershell/
     │   ├── servicedesk-toolkit/
@@ -94,7 +105,6 @@ sysadmin-notes/
 
 These sections will be added as the content is written:
 
-- **linux/** - Linux administration and troubleshooting
 - **networking/** - Networking concepts and diagnostics
 - **docker/** - Docker and Docker Compose notes and examples
 - **monitoring/** - Monitoring, logging, and observability
