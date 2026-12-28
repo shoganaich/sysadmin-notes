@@ -2,100 +2,30 @@
 
 <#
 .SYNOPSIS
-    Retrieves Windows LAPS information for an Active Directory computer.
+    Looks up Windows LAPS information for an Active Directory computer.
 
 .DESCRIPTION
-    Validates the computer in Active Directory and displays available
-    Windows LAPS metadata.
-
-    The password is retrieved as plain text only after the technician
-    explicitly chooses to copy or display it.
+    Checks the computer account in Active Directory and shows LAPS metadata
+    first (implementation and expiration) without triggering password
+    decryption. The readable password is only requested after the technician
+    chooses to copy it to the clipboard (with 60-second auto-clear) or display
+    it on screen (cleared along with scrollback when dismissed).
 
 .NOTES
-    The current technician must have permission to read the LAPS password.
-
-    This script does not rotate passwords, change expiration dates,
-    modify LAPS policy, or grant LAPS permissions.
+    Requires ActiveDirectory and LAPS management modules plus AD permission
+    to read LAPS attributes on the target computer. Read-only; never rotates
+    passwords or writes secrets to logs.
 #>
+
+param([string]$Target = "")
 
 $ErrorActionPreference = "Stop"
 
-function Wait-ForKey {
-    param(
-        [string]$Message = "Press any key to continue..."
-    )
+Import-Module (Join-Path $PSScriptRoot "..\lib\ServiceDeskToolkit.psm1") -DisableNameChecking
+Reset-SdtHeaderState
 
-    Write-Host ""
-    Write-Host $Message -ForegroundColor DarkGray
-    $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
-}
+if (-not (Import-SdtAdModule)) { exit 1 }
 
-function Format-DateValue {
-    param($Value)
-
-    if ($null -eq $Value) {
-        return "N/A"
-    }
-
-    try {
-        return ([datetime]$Value).ToString("dd-MM-yyyy HH:mm:ss")
-    }
-    catch {
-        return [string]$Value
-    }
-}
-
-function Clear-PasswordClipboard {
-    try {
-        $ExistingText = $null
-
-        if (Get-Command -Name Get-Clipboard -ErrorAction SilentlyContinue) {
-            $ExistingText = Get-Clipboard -ErrorAction SilentlyContinue
-        }
-
-        if ($null -eq $ExistingText -or [string]::IsNullOrEmpty([string]$ExistingText)) {
-            Write-Host ""
-            Write-Host "Clipboard already empty." -ForegroundColor DarkGray
-            return
-        }
-    }
-    catch {
-        # If the clipboard is already empty or unavailable, avoid treating it as a failure.
-    }
-
-    try {
-        Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
-        [System.Windows.Forms.Clipboard]::Clear()
-        Write-Host ""
-        Write-Host "Clipboard cleared." -ForegroundColor Green
-    }
-    catch {
-        $ExceptionMessage = $_.Exception.Message
-
-        if ($ExceptionMessage -match "Value cannot be null|Parameter name: text") {
-            Write-Host ""
-            Write-Host "Clipboard already empty." -ForegroundColor DarkGray
-            return
-        }
-
-        Write-Host ""
-        Write-Host "Unable to clear the clipboard." -ForegroundColor Yellow
-        Write-Host "Details: $ExceptionMessage" -ForegroundColor DarkYellow
-    }
-}
-
-# Import the Active Directory module.
-try {
-    Import-Module ActiveDirectory -ErrorAction Stop
-}
-catch {
-    Write-Host ""
-    Write-Host "Failed to import the Active Directory module." -ForegroundColor Red
-    Write-Host "Details: $($_.Exception.Message)" -ForegroundColor DarkRed
-    exit 1
-}
-
-# Import the Windows LAPS module.
 try {
     Import-Module LAPS -ErrorAction Stop
 }
@@ -104,39 +34,27 @@ catch {
     Write-Host "Failed to import the Windows LAPS module." -ForegroundColor Red
     Write-Host "Details: $($_.Exception.Message)" -ForegroundColor DarkRed
     Write-Host ""
-    Write-Host "Run this option from a computer with the Windows LAPS" -ForegroundColor Yellow
-    Write-Host "management tools installed." -ForegroundColor Yellow
+    Write-Host "Run this option from a computer with the Windows LAPS management tools installed." -ForegroundColor Yellow
     exit 1
 }
 
-# Confirm that the required command exists.
 if (-not (Get-Command -Name Get-LapsADPassword -ErrorAction SilentlyContinue)) {
     Write-Host ""
     Write-Host "Get-LapsADPassword is not available." -ForegroundColor Red
     exit 1
 }
 
-Write-Host ""
-Write-Host "Check LAPS Information" -ForegroundColor Cyan
-Write-Host "======================"
-Write-Host ""
+Write-SdtHeader -Title "Check LAPS Information"
 
-$ComputerInput = Read-Host "Enter the computer name"
+$ComputerRaw = if ($Target -and $Target.Trim()) { $Target } else { Read-Host "Enter the computer name" }
+$ComputerInput = Resolve-SdtComputerInput -Name $ComputerRaw
 
-if (-not $ComputerInput -or $ComputerInput.Trim().Length -eq 0) {
+if (-not $ComputerInput) {
     Write-Host ""
     Write-Host "Please enter a valid computer name." -ForegroundColor Yellow
     exit 1
 }
 
-$ComputerInput = $ComputerInput.Trim()
-
-# Accept COMPUTER$ format.
-if ($ComputerInput.EndsWith('$')) {
-    $ComputerInput = $ComputerInput.TrimEnd('$')
-}
-
-# Validate the computer in Active Directory.
 try {
     $Computer = Get-ADComputer `
         -Identity $ComputerInput `
@@ -150,102 +68,65 @@ catch {
     exit 1
 }
 
-$DNSHostName = if ($Computer.DNSHostName) { $Computer.DNSHostName } else { "N/A" }
-$OperatingSystem = if ($Computer.OperatingSystem) { $Computer.OperatingSystem } else { "N/A" }
-$Description = if ($Computer.Description) { $Computer.Description } else { "N/A" }
+Set-SdtLastTarget -Target $Computer.Name -Kind "pc"
 
-if ($Computer.Enabled) {
-    $EnabledText = "Yes"
-    $EnabledColor = "Green"
-}
-else {
-    $EnabledText = "No"
-    $EnabledColor = "Red"
-}
+$EnabledText = if ($Computer.Enabled) { "Yes" } else { "No" }
+$EnabledColor = if ($Computer.Enabled) { "Green" } else { "Red" }
 
-Write-Host ""
-Write-Host "Computer Information" -ForegroundColor Cyan
-Write-Host "===================="
-Write-Host ""
-Write-Host ("{0,-24}: {1}" -f "Computer", $Computer.Name)
-Write-Host ("{0,-24}: {1}" -f "DNS hostname", $DNSHostName)
-Write-Host ("{0,-24}: {1}" -f "Enabled in AD", $EnabledText) -ForegroundColor $EnabledColor
-Write-Host ("{0,-24}: {1}" -f "Operating system", $OperatingSystem)
-Write-Host ("{0,-24}: {1}" -f "Description", $Description)
+Write-SdtHeader -Title "Computer Information"
+Write-SdtField -Label "Computer" -Value $Computer.Name
+Write-SdtField -Label "DNS hostname" -Value $Computer.DNSHostName
+Write-SdtField -Label "Enabled in AD" -Value $EnabledText -Color $EnabledColor
+Write-SdtField -Label "Operating system" -Value $Computer.OperatingSystem
+Write-SdtField -Label "Description" -Value $Computer.Description
 
-# Retrieve metadata without requesting a plain-text password.
+# Pull ONLY non-secret LAPS expiration attributes first so AD does not decrypt
+# the LAPS secret (or fire DC Event 4662) until the technician explicitly asks.
+$LapsImplementation = "Not configured"
+$PasswordExpiration = "N/A"
 try {
-    $LapsMetadata = Get-LapsADPassword `
-        -Identity $Computer.Name `
-        -ErrorAction Stop
+    $AdMeta = Get-ADComputer -Identity $Computer.DistinguishedName -Properties "msLAPS-PasswordExpirationTime", "ms-Mcs-AdmPwdExpirationTime" -ErrorAction Stop
+    $WinLapsExp = $AdMeta."msLAPS-PasswordExpirationTime"
+    $LegacyExp = $AdMeta."ms-Mcs-AdmPwdExpirationTime"
+    if ($WinLapsExp -and [int64]$WinLapsExp -gt 0) {
+        $LapsImplementation = "Windows LAPS"
+        $PasswordExpiration = Format-SdtDate -Value ([datetime]::FromFileTime([int64]$WinLapsExp)) -Format "dd-MM-yyyy HH:mm:ss"
+    }
+    elseif ($LegacyExp -and [int64]$LegacyExp -gt 0) {
+        $LapsImplementation = "Legacy Microsoft LAPS"
+        $PasswordExpiration = Format-SdtDate -Value ([datetime]::FromFileTime([int64]$LegacyExp)) -Format "dd-MM-yyyy HH:mm:ss"
+    }
 }
 catch {
     Write-Host ""
-    Write-Host "Unable to retrieve Windows LAPS information." -ForegroundColor Red
-    Write-Host "Details: $($_.Exception.Message)" -ForegroundColor DarkRed
-    Write-Host ""
-    Write-Host "The current account may not have permission to read" -ForegroundColor Yellow
-    Write-Host "the LAPS information for this computer." -ForegroundColor Yellow
-    exit 1
+    Write-Host "Could not read LAPS expiration metadata from Active Directory." -ForegroundColor Yellow
+    Write-Host "Details: $($_.Exception.Message)" -ForegroundColor DarkGray
 }
 
-if (-not $LapsMetadata) {
-    Write-Host ""
-    Write-Host "No Windows LAPS information was returned." -ForegroundColor Yellow
-    exit 0
-}
+Write-SdtHeader -Title "LAPS Information (Metadata Only - Password Not Yet Decrypted)"
+Write-SdtField -Label "LAPS implementation" -Value $LapsImplementation
+Write-SdtField -Label "Password expiration" -Value $PasswordExpiration
 
-if ($LapsMetadata.Account) {
-    $ManagedAccount = [string]$LapsMetadata.Account
-}
-elseif ([string]$LapsMetadata.Source -eq "LegacyLapsCleartextPassword") {
-    $ManagedAccount = "Not stored by legacy LAPS"
-}
-else {
-    $ManagedAccount = "N/A"
-}
-
-$PasswordUpdated = Format-DateValue -Value $LapsMetadata.PasswordUpdateTime
-$PasswordExpiration = Format-DateValue -Value $LapsMetadata.ExpirationTimestamp
-$StorageSource = if ($LapsMetadata.Source) { [string]$LapsMetadata.Source } else { "N/A" }
-$DecryptionStatus = if ($LapsMetadata.DecryptionStatus) { [string]$LapsMetadata.DecryptionStatus } else { "Not applicable" }
-$AuthorizedDecryptor = if ($LapsMetadata.AuthorizedDecryptor) { [string]$LapsMetadata.AuthorizedDecryptor } else { "Not applicable" }
-
-Write-Host ""
-Write-Host "LAPS Information" -ForegroundColor Cyan
-Write-Host "================"
-Write-Host ""
-$LapsImplementation = if ($StorageSource -like "Legacy*") { "Legacy Microsoft LAPS" } else { "Windows LAPS" }
-
-Write-Host ("{0,-24}: {1}" -f "LAPS implementation", $LapsImplementation)
-Write-Host ("{0,-24}: {1}" -f "Managed account", $ManagedAccount)
-Write-Host ("{0,-24}: {1}" -f "Password updated", $PasswordUpdated)
-Write-Host ("{0,-24}: {1}" -f "Password expiration", $PasswordExpiration)
-Write-Host ("{0,-24}: {1}" -f "Storage source", $StorageSource)
-Write-Host ("{0,-24}: {1}" -f "Decryption status", $DecryptionStatus)
-Write-Host ("{0,-24}: {1}" -f "Authorized decryptor", $AuthorizedDecryptor)
+$null = Write-SdtAuditEvent -Action "laps.metadata" -Target $Computer.Name -Outcome "OK" -Details "Viewed LAPS metadata ($LapsImplementation)"
 
 while ($true) {
-    Write-Host ""
-    Write-Host "LAPS Actions" -ForegroundColor Cyan
-    Write-Host "============"
-    Write-Host ""
-    Write-Host "1. Copy password to clipboard"
+    Write-SdtHeader -Title "LAPS Actions"
+    Write-Host "1. Copy password to clipboard (auto-clears in 60s or on keypress)"
     Write-Host "2. Display password on screen"
     Write-Host "3. Clear clipboard"
     Write-Host "4. Return"
     Write-Host ""
 
     $Choice = Read-Host "Select an option"
+    if ($null -eq $Choice) { $Choice = "" }
+    $Choice = $Choice.Trim()
 
-    if ($Choice -eq "4") {
-        Clear-PasswordClipboard
-        $LapsMetadata = $null
+    if ($Choice -eq "4" -or $Choice -eq "") {
         exit 0
     }
 
     if ($Choice -eq "3") {
-        Clear-PasswordClipboard
+        Clear-SdtClipboard
         continue
     }
 
@@ -255,89 +136,87 @@ while ($true) {
         continue
     }
 
-    # Retrieve readable output only after explicit selection.
+    $ReadableResult = $null
+    $PlainTextPassword = $null
     try {
-        $ReadableResult = Get-LapsADPassword `
-            -Identity $Computer.Name `
-            -AsPlainText `
-            -ErrorAction Stop
-
-        $PlainTextPassword = [string]$ReadableResult.Password
-    }
-    catch {
-        Write-Host ""
-        Write-Host "Unable to retrieve the readable LAPS password." -ForegroundColor Red
-        Write-Host "Details: $($_.Exception.Message)" -ForegroundColor DarkRed
-        Write-Host ""
-        Write-Host "The current account may not have permission to read" -ForegroundColor Yellow
-        Write-Host "or decrypt the LAPS password." -ForegroundColor Yellow
-        $ReadableResult = $null
-        $PlainTextPassword = $null
-        continue
-    }
-
-    if (-not $PlainTextPassword -or $PlainTextPassword.Length -eq 0) {
-        Write-Host ""
-        Write-Host "No readable password was returned." -ForegroundColor Yellow
-        $ReadableResult = $null
-        $PlainTextPassword = $null
-        continue
-    }
-
-    if ($Choice -eq "1") {
         try {
-            Set-Clipboard -Value $PlainTextPassword
-            Write-Host ""
-            Write-Host "Password copied to the clipboard." -ForegroundColor Green
-            Write-Host ""
-            Write-Host "Press any key after using the password." -ForegroundColor Yellow
-            Write-Host "The clipboard will then be cleared." -ForegroundColor Yellow
-            $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
-            Clear-PasswordClipboard
+            $ReadableResult = Get-LapsADPassword `
+                -Identity $Computer.Name `
+                -AsPlainText `
+                -ErrorAction Stop
+
+            $PlainTextPassword = [string]$ReadableResult.Password
         }
         catch {
             Write-Host ""
-            Write-Host "Unable to copy the password." -ForegroundColor Red
+            Write-Host "Unable to retrieve the readable LAPS password." -ForegroundColor Red
             Write-Host "Details: $($_.Exception.Message)" -ForegroundColor DarkRed
-        }
-    }
-
-    if ($Choice -eq "2") {
-        Write-Host ""
-        Write-Host "[WARNING] The password will be visible on screen." -ForegroundColor Yellow
-        Write-Host "Do not continue during screen sharing or recording." -ForegroundColor Yellow
-        Write-Host ""
-
-        $Confirmation = Read-Host "Display it? (Y/N)"
-
-        if ($Confirmation -and $Confirmation.Trim().ToUpperInvariant() -in @("Y", "YES")) {
-            Clear-Host
-            Write-Host "LAPS Password" -ForegroundColor Cyan
-            Write-Host "============="
             Write-Host ""
-            Write-Host ("{0,-16}: {1}" -f "Computer", $Computer.Name)
+            Write-Host "The current account may not have permission to read or decrypt the LAPS password." -ForegroundColor Yellow
+            $null = Write-SdtAuditEvent -Action "laps.read" -Target $Computer.Name -Outcome "DENIED" -Details "Failed to retrieve LAPS credential"
+            continue
+        }
 
-            if ($ReadableResult.Account) {
-                Write-Host ("{0,-16}: {1}" -f "Account", $ReadableResult.Account)
+        if ([string]::IsNullOrEmpty($PlainTextPassword)) {
+            Write-Host ""
+            Write-Host "No readable password was returned." -ForegroundColor Yellow
+            continue
+        }
+
+        if ($Choice -eq "1") {
+            $Copied = Copy-SdtSecretWithAutoClear -Secret $PlainTextPassword -TimeoutSeconds 60
+            if ($Copied) {
+                $null = Write-SdtAuditEvent -Action "laps.copy" -Target $Computer.Name -Outcome "OK" -Details "Decrypted and copied LAPS credential to auto-clearing clipboard (60s)"
             }
-
-            Write-Host ("{0,-16}: " -f "Password") -NoNewline
-            Write-Host $PlainTextPassword -ForegroundColor Yellow
-            Write-Host ""
-            Write-Host "Press any key to clear the password from the screen." -ForegroundColor DarkGray
-            $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
-            Clear-Host
-            Write-Host "Check LAPS Information" -ForegroundColor Cyan
-            Write-Host "======================"
-            Write-Host ""
-            Write-Host "The displayed password was cleared from the screen." -ForegroundColor Green
         }
-        else {
+        elseif ($Choice -eq "2") {
             Write-Host ""
-            Write-Host "Display cancelled." -ForegroundColor Yellow
+            Write-Host "[WARNING] The password will be visible on screen." -ForegroundColor Yellow
+            Write-Host "Do not continue during screen sharing or recording." -ForegroundColor Yellow
+            Write-Host ""
+
+            if (Read-SdtYesNo -Prompt "Display it?") {
+                try {
+                    Clear-Host
+                    Write-SdtHeader -Title "LAPS Password" -Banner
+                    Write-SdtField -Label "Computer" -Value $Computer.Name -Width 16
+
+                    if ($ReadableResult.Account) {
+                        Write-SdtField -Label "Account" -Value $ReadableResult.Account -Width 16
+                    }
+
+                    Write-Host ("  {0,-16} : " -f "Password") -ForegroundColor DarkGray -NoNewline
+                    Write-Host $PlainTextPassword -ForegroundColor Yellow
+                    Write-Host ""
+                    Write-Host "Press any key to clear the password from the screen." -ForegroundColor DarkGray
+                    $null = Write-SdtAuditEvent -Action "laps.display" -Target $Computer.Name -Outcome "OK" -Details "Decrypted and displayed LAPS credential on screen"
+                    try {
+                        $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
+                    }
+                    catch {
+                        $null = Read-Host "Press Enter to clear the password from the screen"
+                    }
+                }
+                finally {
+                    # Clear both screen and scrollback buffer (ANSI ESC[3J where supported) even on Ctrl+C.
+                    try { [Console]::Write("$([char]27)[3J") } catch { $null = $_ }
+                    Clear-Host
+                    Write-SdtHeader -Title "Check LAPS Information" -Banner
+                    Write-Host "The displayed password was cleared from the screen." -ForegroundColor Green
+                }
+            }
+            else {
+                Write-Host ""
+                Write-Host "Display cancelled." -ForegroundColor Yellow
+                $null = Write-SdtAuditEvent -Action "laps.read" -Target $Computer.Name -Outcome "CANCELLED" -Details "LAPS credential decrypted in AD but display was cancelled"
+            }
         }
     }
-
-    $PlainTextPassword = $null
-    $ReadableResult = $null
+    finally {
+        if ($ReadableResult -and $ReadableResult.PSObject.Properties["Password"] -and ($ReadableResult.Password -is [System.Security.SecureString])) {
+            $ReadableResult.Password.Dispose()
+        }
+        $PlainTextPassword = $null
+        $ReadableResult = $null
+    }
 }

@@ -59,7 +59,7 @@ The core of Service Desk and junior sysadmin work. Most tickets come down to one
 **Goal:** understand Windows beyond the GUI.
 
 - [x] Services: start types, dependencies, remote management
-- [ ] Event Viewer and reading event logs with `Get-WinEvent`
+- [x] Event Viewer and reading event logs with `Get-WinEvent`
 - [x] Windows Update: cache, servicing, pending restarts
 - [ ] Scheduled Tasks
 - [ ] Registry basics (HKLM vs HKCU, where settings live)
@@ -68,7 +68,7 @@ The core of Service Desk and junior sysadmin work. Most tickets come down to one
 - [ ] BitLocker and recovery keys
 - [ ] Microsoft Defender basics
 
-**Evidence:** [UEFI boot recovery](windows/procedures/winre-uefi-recovery.md), [advanced recovery](windows/procedures/winre-uefi-advanced-troubleshooting.md), [cleanup procedure](windows/procedures/windows-cleanup.md) and [script](scripts/powershell/windows-cleanup/), [Service Manager](scripts/powershell/service-manager/)
+**Evidence:** [UEFI boot recovery](windows/procedures/winre-uefi-recovery.md), [advanced recovery](windows/procedures/winre-uefi-advanced-troubleshooting.md), [cleanup procedure](windows/procedures/windows-cleanup.md) and [script](scripts/powershell/windows-cleanup/), [Service Manager](scripts/powershell/service-manager/), [Remote Event Log Errors](scripts/powershell/servicedesk-toolkit/scripts/view-remote-events.ps1)
 
 ### 3. Active Directory
 
@@ -116,8 +116,8 @@ The core of Service Desk and junior sysadmin work. Most tickets come down to one
 - [x] Build a service monitor/manager
 - [x] Build a disk and health report
 - [ ] Build a user report exported to CSV
-- [ ] Write a module (`.psm1`) and reuse code across scripts
-- [ ] Write Pester tests
+- [x] Write a module (`.psm1`) and reuse code across scripts
+- [x] Write Pester tests
 - [ ] Run PSScriptAnalyzer and fix its findings
 
 **Evidence:** [Service Desk Toolkit](scripts/powershell/servicedesk-toolkit/), [Service Manager](scripts/powershell/service-manager/), [Windows Cleanup](scripts/powershell/windows-cleanup/), [Shift Log](scripts/powershell/shift-log/) (config file, search, archiving), [GPS Locator](scripts/powershell/gps-locator/) (parses NMEA data from a remote computer's log)

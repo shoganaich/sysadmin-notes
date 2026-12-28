@@ -7,6 +7,9 @@ scripts/powershell/shift-log/reports/
 # Personal settings (name, shifts, categories), created on first run
 scripts/powershell/shift-log/shift-log-config.json
 
+# Local Service Desk Toolkit audit logs
+scripts/powershell/servicedesk-toolkit/logs/
+
 # Reports or logs accidentally saved inside the repo
 *.log
 CleanupLog_*.txt

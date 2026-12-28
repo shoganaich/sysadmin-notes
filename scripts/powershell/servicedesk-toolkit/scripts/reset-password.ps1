@@ -1,272 +1,102 @@
 #Requires -Version 5.1
-#Requires -Modules ActiveDirectory
 
 <#
 .SYNOPSIS
-    Resets an Active Directory user password.
+    Resets an Active Directory user password safely.
 
 .DESCRIPTION
-    Displays the selected account, requests confirmation, and resets
-    the password.
-
-    The operator can choose whether the password is visible or hidden
-    while typing.
-
-    The script can also require the user to change the password at the
-    next sign-in.
+    Looks up the user, shows account warnings (privileged adminCount=1,
+    disabled, or locked), asks for confirmation, prompts for the new password
+    (visible or hidden with unmanaged BSTR SecureString comparison), optionally
+    forces a password change at next sign-in, writes an audit event, and prints
+    a ticket summary.
 
 .NOTES
-    The operator must have permission to reset Active Directory passwords.
-
-    Passwords are not written to files or included in the output.
+    Passwords are never written to files, audit logs, or summary output.
 #>
+
+param([string]$Target = "")
 
 $ErrorActionPreference = "Stop"
 
-function Compare-SecureString {
-    param (
-        [Parameter(Mandatory = $true)]
-        [System.Security.SecureString]$First,
+Import-Module (Join-Path $PSScriptRoot "..\lib\ServiceDeskToolkit.psm1") -DisableNameChecking
+Reset-SdtHeaderState
 
-        [Parameter(Mandatory = $true)]
-        [System.Security.SecureString]$Second
-    )
+if (-not (Import-SdtAdModule)) { exit 1 }
 
-    $FirstPointer = [System.IntPtr]::Zero
-    $SecondPointer = [System.IntPtr]::Zero
-    $FirstText = $null
-    $SecondText = $null
+Write-SdtHeader -Title "Reset Active Directory Password"
 
-    try {
-        $FirstPointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR(
-            $First
-        )
+$Username = if ($Target -and $Target.Trim()) { $Target } else { Read-Host "Enter the username" }
 
-        $SecondPointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR(
-            $Second
-        )
-
-        $FirstText = [Runtime.InteropServices.Marshal]::PtrToStringBSTR(
-            $FirstPointer
-        )
-
-        $SecondText = [Runtime.InteropServices.Marshal]::PtrToStringBSTR(
-            $SecondPointer
-        )
-
-        return $FirstText -ceq $SecondText
-    }
-    finally {
-        if ($FirstPointer -ne [System.IntPtr]::Zero) {
-            [Runtime.InteropServices.Marshal]::ZeroFreeBSTR(
-                $FirstPointer
-            )
-        }
-
-        if ($SecondPointer -ne [System.IntPtr]::Zero) {
-            [Runtime.InteropServices.Marshal]::ZeroFreeBSTR(
-                $SecondPointer
-            )
-        }
-
-        $FirstText = $null
-        $SecondText = $null
-    }
-}
-
-# Import the Active Directory module.
-try {
-    Import-Module ActiveDirectory -ErrorAction Stop
-}
-catch {
+if ([string]::IsNullOrWhiteSpace($Username)) {
     Write-Host ""
-    Write-Host "Failed to import the Active Directory module." `
-        -ForegroundColor Red
-
-    Write-Host "Details: $($_.Exception.Message)" `
-        -ForegroundColor DarkRed
-
-    exit 1
-}
-
-Write-Host ""
-Write-Host "Reset Active Directory Password" -ForegroundColor Cyan
-Write-Host "===============================" -ForegroundColor Cyan
-Write-Host ""
-
-# Request the exact username.
-$Username = Read-Host "Enter the username"
-
-if (-not $Username -or $Username.Trim().Length -eq 0) {
-    Write-Host ""
-    Write-Host "Please enter a valid username." `
-        -ForegroundColor Yellow
-
+    Write-Host "Please enter a valid username." -ForegroundColor Yellow
     exit 1
 }
 
 $Username = $Username.Trim()
 
-# Retrieve the user.
 try {
     $User = Get-ADUser `
         -Identity $Username `
-        -Properties DisplayName,
-                    Enabled,
-                    LockedOut,
-                    PasswordExpired,
-                    PasswordNeverExpires,
-                    PasswordLastSet,
-                    AccountExpirationDate `
+        -Properties DisplayName, Enabled, LockedOut, PasswordExpired,
+                    PasswordNeverExpires, PasswordLastSet, AccountExpirationDate, adminCount `
         -ErrorAction Stop
 }
 catch {
     Write-Host ""
-    Write-Host "User '$Username' was not found in Active Directory." `
-        -ForegroundColor Red
-
-    Write-Host "Details: $($_.Exception.Message)" `
-        -ForegroundColor DarkRed
-
+    Write-Host "User '$Username' was not found in Active Directory." -ForegroundColor Red
+    Write-Host "Details: $($_.Exception.Message)" -ForegroundColor DarkRed
     exit 1
 }
 
-# Format account information.
-if ($User.DisplayName) {
-    $DisplayName = $User.DisplayName
-}
-else {
-    $DisplayName = "N/A"
-}
+Set-SdtLastTarget -Target $User.SamAccountName -Kind "user"
 
-if ($User.Enabled) {
-    $AccountStatus = "Enabled"
-}
-else {
-    $AccountStatus = "Disabled"
-}
+$AccountStatus = if ($User.Enabled) { "Enabled" } else { "Disabled" }
+$AccountColor = if ($User.Enabled) { "Green" } else { "Red" }
+$LockStatus = if ($User.LockedOut) { "Locked" } else { "Not locked" }
+$LockColor = if ($User.LockedOut) { "Yellow" } else { "Green" }
+$PasswordStatus = if ($User.PasswordExpired) { "Expired" } elseif ($User.PasswordNeverExpires) { "Never expires" } else { "Valid" }
+$PasswordColor = if ($User.PasswordExpired) { "Red" } else { "Green" }
 
-if ($User.LockedOut) {
-    $LockStatus = "Locked"
-}
-else {
-    $LockStatus = "Not locked"
-}
+Write-SdtHeader -Title "Account Information"
+Write-SdtField -Label "Display name" -Value $User.DisplayName -Width 22
+Write-SdtField -Label "Username" -Value $User.SamAccountName -Width 22
+Write-SdtField -Label "Account status" -Value $AccountStatus -Width 22 -Color $AccountColor
+Write-SdtField -Label "Lock status" -Value $LockStatus -Width 22 -Color $LockColor
+Write-SdtField -Label "Password status" -Value $PasswordStatus -Width 22 -Color $PasswordColor
+Write-SdtField -Label "Password last set" -Value (Format-SdtDate -Value $User.PasswordLastSet) -Width 22
+Write-SdtField -Label "Account expiration" -Value (Format-SdtDate -Value $User.AccountExpirationDate -Default "Never") -Width 22
 
-if ($User.PasswordExpired) {
-    $PasswordStatus = "Expired"
+if ($User.PSObject.Properties["adminCount"] -and [int]$User.adminCount -eq 1) {
+    Write-Host ""
+    Write-Host "[ALERT] This is a protected / privileged AD account (adminCount = 1)." -ForegroundColor Red
+    Write-Host "        Confirm you are authorized to reset a privileged account before continuing." -ForegroundColor Yellow
+    if (-not (Read-SdtYesNo -Prompt "Proceed with password reset for privileged account '$($User.SamAccountName)'?")) {
+        Write-Host ""
+        Write-Host "Password reset cancelled." -ForegroundColor Yellow
+        $null = Write-SdtAuditEvent -Action "ad.password_reset" -Target $User.SamAccountName -Outcome "CANCELLED" -Details "Cancelled reset of privileged account (adminCount=1)"
+        exit 0
+    }
 }
-elseif ($User.PasswordNeverExpires) {
-    $PasswordStatus = "Never expires"
-}
-else {
-    $PasswordStatus = "Valid"
-}
-
-if ($User.PasswordLastSet) {
-    $PasswordLastSet = $User.PasswordLastSet.ToString(
-        "dd-MM-yyyy HH:mm"
-    )
-}
-else {
-    $PasswordLastSet = "N/A"
-}
-
-if ($User.AccountExpirationDate) {
-    $AccountExpiration = $User.AccountExpirationDate.ToString(
-        "dd-MM-yyyy HH:mm"
-    )
-}
-else {
-    $AccountExpiration = "Never"
-}
-
-# Display the selected account.
-Write-Host ""
-Write-Host "Account Information" -ForegroundColor Cyan
-Write-Host "===================" -ForegroundColor Cyan
-Write-Host ""
-
-Write-Host ("{0,-22}: {1}" -f "Display name", $DisplayName)
-Write-Host ("{0,-22}: {1}" -f "Username", $User.SamAccountName)
-
-if ($User.Enabled) {
-    Write-Host (
-        "{0,-22}: {1}" -f "Account status", $AccountStatus
-    ) -ForegroundColor Green
-}
-else {
-    Write-Host (
-        "{0,-22}: {1}" -f "Account status", $AccountStatus
-    ) -ForegroundColor Red
-}
-
-if ($User.LockedOut) {
-    Write-Host (
-        "{0,-22}: {1}" -f "Lock status", $LockStatus
-    ) -ForegroundColor Yellow
-}
-else {
-    Write-Host (
-        "{0,-22}: {1}" -f "Lock status", $LockStatus
-    ) -ForegroundColor Green
-}
-
-if ($User.PasswordExpired) {
-    Write-Host (
-        "{0,-22}: {1}" -f "Password status", $PasswordStatus
-    ) -ForegroundColor Red
-}
-else {
-    Write-Host (
-        "{0,-22}: {1}" -f "Password status", $PasswordStatus
-    ) -ForegroundColor Green
-}
-
-Write-Host (
-    "{0,-22}: {1}" -f "Password last set", $PasswordLastSet
-)
-
-Write-Host (
-    "{0,-22}: {1}" -f "Account expiration", $AccountExpiration
-)
-
-# Display relevant warnings.
 if (-not $User.Enabled) {
     Write-Host ""
-    Write-Host (
-        "[WARNING] The account is disabled. Resetting the password will not enable it."
-    ) -ForegroundColor Yellow
+    Write-Host "[WARNING] The account is disabled. Resetting the password will not enable it." -ForegroundColor Yellow
 }
-
 if ($User.LockedOut) {
     Write-Host ""
-    Write-Host (
-        "[WARNING] The account is currently locked. Resetting the password may not unlock it."
-    ) -ForegroundColor Yellow
+    Write-Host "[WARNING] The account is currently locked. Resetting the password may not unlock it." -ForegroundColor Yellow
 }
 
-# Confirm the selected account.
 Write-Host ""
-$ResetConfirmation = Read-Host "Reset this account's password? (Y/N)"
-
-if (
-    -not $ResetConfirmation -or
-    $ResetConfirmation.Trim().ToUpper() -notin @("Y", "YES")
-) {
+if (-not (Read-SdtYesNo -Prompt "Reset this account's password?")) {
     Write-Host ""
     Write-Host "Operation cancelled." -ForegroundColor Yellow
     exit 0
 }
 
-# Ask whether the password should be visible.
 Write-Host ""
-$VisibilityChoice = Read-Host "Show the password while typing? (Y/N)"
-
-$ShowPassword = (
-    $VisibilityChoice -and
-    $VisibilityChoice.Trim().ToUpper() -in @("Y", "YES")
-)
+$ShowPassword = Read-SdtYesNo -Prompt "Show the password while typing?"
 
 $NewPassword = $null
 $ConfirmedPassword = $null
@@ -275,132 +105,81 @@ $ConfirmedPasswordText = $null
 
 if ($ShowPassword) {
     Write-Host ""
-    Write-Host (
-        "[WARNING] The password will be visible on the screen."
-    ) -ForegroundColor Yellow
-
-    Write-Host (
-        "Do not use this option during screen sharing or recorded sessions."
-    ) -ForegroundColor Yellow
-
+    Write-Host "[WARNING] The password will be visible on the screen." -ForegroundColor Yellow
+    Write-Host "Do not use this option during screen sharing or recorded sessions." -ForegroundColor Yellow
     Write-Host ""
 
     $NewPasswordText = Read-Host "Enter the new password"
-
-    if (
-        -not $NewPasswordText -or
-        $NewPasswordText.Length -eq 0
-    ) {
+    if (-not $NewPasswordText -or $NewPasswordText.Length -eq 0) {
         Write-Host ""
-        Write-Host "The password cannot be empty." `
-            -ForegroundColor Yellow
-
+        Write-Host "The password cannot be empty." -ForegroundColor Yellow
         exit 1
     }
 
     $ConfirmedPasswordText = Read-Host "Confirm the new password"
-
     if ($NewPasswordText -cne $ConfirmedPasswordText) {
         Write-Host ""
-        Write-Host "The passwords do not match." `
-            -ForegroundColor Yellow
-
+        Write-Host "The passwords do not match." -ForegroundColor Yellow
         $NewPasswordText = $null
         $ConfirmedPasswordText = $null
-
         exit 1
     }
 
-    $NewPassword = ConvertTo-SecureString `
-        -String $NewPasswordText `
-        -AsPlainText `
-        -Force
-
-    # Clear the plain-text variables after conversion.
+    $NewPassword = ConvertTo-SecureString -String $NewPasswordText -AsPlainText -Force
     $NewPasswordText = $null
     $ConfirmedPasswordText = $null
 }
 else {
     Write-Host ""
-    Write-Host "The password will be hidden while typing." `
-        -ForegroundColor DarkGray
-
+    Write-Host "The password will be hidden while typing." -ForegroundColor DarkGray
     Write-Host ""
 
-    $NewPassword = Read-Host "Enter the new password" `
-        -AsSecureString
-
-    if ($NewPassword.Length -eq 0) {
+    $NewPassword = Read-Host "Enter the new password" -AsSecureString
+    if (-not $NewPassword -or $NewPassword.Length -eq 0) {
         Write-Host ""
-        Write-Host "The password cannot be empty." `
-            -ForegroundColor Yellow
-
+        Write-Host "The password cannot be empty." -ForegroundColor Yellow
+        if ($NewPassword) { $NewPassword.Dispose() }
         exit 1
     }
 
-    $ConfirmedPassword = Read-Host "Confirm the new password" `
-        -AsSecureString
-
-    if ($ConfirmedPassword.Length -eq 0) {
+    $ConfirmedPassword = Read-Host "Confirm the new password" -AsSecureString
+    if (-not $ConfirmedPassword -or $ConfirmedPassword.Length -eq 0) {
         Write-Host ""
-        Write-Host "The confirmation password cannot be empty." `
-            -ForegroundColor Yellow
-
+        Write-Host "The confirmation password cannot be empty." -ForegroundColor Yellow
+        $NewPassword.Dispose()
+        if ($ConfirmedPassword) { $ConfirmedPassword.Dispose() }
         $NewPassword = $null
         $ConfirmedPassword = $null
-
         exit 1
     }
 
-    $PasswordsMatch = Compare-SecureString `
-        -First $NewPassword `
-        -Second $ConfirmedPassword
-
-    if (-not $PasswordsMatch) {
+    if (-not (Compare-SdtSecureString -First $NewPassword -Second $ConfirmedPassword)) {
         Write-Host ""
-        Write-Host "The passwords do not match." `
-            -ForegroundColor Yellow
-
+        Write-Host "The passwords do not match." -ForegroundColor Yellow
+        $NewPassword.Dispose()
+        $ConfirmedPassword.Dispose()
         $NewPassword = $null
         $ConfirmedPassword = $null
-
         exit 1
     }
 
+    $ConfirmedPassword.Dispose()
     $ConfirmedPassword = $null
 }
 
-# Ask whether the user must change the password at next sign-in.
 Write-Host ""
-$ChangeChoice = Read-Host "Require password change at next sign-in? (Y/N)"
-
+$ChangeAtNextLogon = Read-SdtYesNo -Prompt "Require password change at next sign-in?"
 $SkippedNeverExpires = $false
 
-$ChangeAtNextLogon = (
-    $ChangeChoice -and
-    $ChangeChoice.Trim().ToUpper() -in @("Y", "YES")
-)
-
-# Active Directory does not allow "change password at next sign-in" while
-# "password never expires" is set. Catch this before the reset so the
-# technician is not told the reset failed when it actually succeeded.
 if ($ChangeAtNextLogon -and $User.PasswordNeverExpires) {
     Write-Host ""
-    Write-Host (
-        "[WARNING] This account is set to 'Password never expires', so AD will not"
-    ) -ForegroundColor Yellow
-    Write-Host (
-        "allow 'Change password at next sign-in'. The password will be reset without it."
-    ) -ForegroundColor Yellow
+    Write-Host "[WARNING] This account is set to 'Password never expires', so AD will not" -ForegroundColor Yellow
+    Write-Host "allow 'Change password at next sign-in'. The password will be reset without it." -ForegroundColor Yellow
 
-    $ContinueChoice = Read-Host "Continue with the reset? (Y/N)"
-
-    if (
-        -not $ContinueChoice -or
-        $ContinueChoice.Trim().ToUpper() -notin @("Y", "YES")
-    ) {
+    if (-not (Read-SdtYesNo -Prompt "Continue with the reset?")) {
         Write-Host ""
         Write-Host "Operation cancelled." -ForegroundColor Yellow
+        if ($NewPassword) { $NewPassword.Dispose() }
         $NewPassword = $null
         exit 0
     }
@@ -409,7 +188,6 @@ if ($ChangeAtNextLogon -and $User.PasswordNeverExpires) {
     $SkippedNeverExpires = $true
 }
 
-# Reset the password.
 try {
     Set-ADAccountPassword `
         -Identity $User.DistinguishedName `
@@ -420,16 +198,14 @@ try {
 }
 catch {
     Write-Host ""
-    Write-Host (
-        "Failed to reset the password for '$($User.SamAccountName)'."
-    ) -ForegroundColor Red
-
-    Write-Host "Details: $($_.Exception.Message)" `
-        -ForegroundColor DarkRed
-
+    Write-Host "Failed to reset the password for '$($User.SamAccountName)'." -ForegroundColor Red
+    Write-Host "Details: $($_.Exception.Message)" -ForegroundColor DarkRed
+    $null = Write-SdtAuditEvent -Action "ad.password_reset" -Target $User.SamAccountName -Outcome "ERROR" -Details "Failed to reset AD password"
     exit 1
 }
 finally {
+    if ($NewPassword) { $NewPassword.Dispose() }
+    if ($ConfirmedPassword) { $ConfirmedPassword.Dispose() }
     $NewPassword = $null
     $ConfirmedPassword = $null
     $NewPasswordText = $null
@@ -437,70 +213,37 @@ finally {
 }
 
 Write-Host ""
-Write-Host (
-    "The password for '$($User.SamAccountName)' was reset successfully."
-) -ForegroundColor Green
+Write-Host "The password for '$($User.SamAccountName)' was reset successfully." -ForegroundColor Green
 
-# Set "change at next sign-in" separately, so a failure here is not
-# reported as a failed password reset.
-# A reset already clears any previous "must change" flag, so nothing needs
-# to be done when the technician answered No.
-$ChangeAtLogonText = if ($SkippedNeverExpires) {
-    "Not set (password never expires)"
-}
-else {
-    "Not required"
-}
+$ChangeAtLogonText = if ($SkippedNeverExpires) { "Not set (password never expires)" } else { "Not required" }
 $ChangeAtLogonFailed = $false
 
 if ($ChangeAtNextLogon) {
     try {
-        Set-ADUser `
-            -Identity $User.DistinguishedName `
-            -ChangePasswordAtLogon $true `
-            -ErrorAction Stop
-
+        Set-ADUser -Identity $User.DistinguishedName -ChangePasswordAtLogon $true -ErrorAction Stop
         $ChangeAtLogonText = "Required"
     }
     catch {
         $ChangeAtLogonFailed = $true
         $ChangeAtLogonText = "FAILED to set"
-
         Write-Host ""
-        Write-Host (
-            "[WARNING] The password was reset, but 'Change password at next sign-in' could not be set."
-        ) -ForegroundColor Yellow
-
-        Write-Host "Details: $($_.Exception.Message)" `
-            -ForegroundColor DarkYellow
-
-        Write-Host "Do NOT reset the password again. Set the option manually in ADUC." `
-            -ForegroundColor Yellow
+        Write-Host "[WARNING] The password was reset, but 'Change password at next sign-in' could not be set." -ForegroundColor Yellow
+        Write-Host "Details: $($_.Exception.Message)" -ForegroundColor DarkYellow
+        Write-Host "Do NOT reset the password again. Set the option manually in ADUC." -ForegroundColor Yellow
     }
 }
 
-Write-Host ""
-Write-Host "Ticket Summary" -ForegroundColor Cyan
-Write-Host "==============" -ForegroundColor Cyan
-Write-Host ""
+$null = Write-SdtAuditEvent -Action "ad.password_reset" -Target $User.SamAccountName -Outcome "OK" -Details "Reset AD password (changeAtLogon=$ChangeAtLogonText)"
 
-Write-Host "User              : $($User.SamAccountName)"
-Write-Host "Action performed  : Password reset"
-Write-Host "Result            : Successful"
+$ChangeAtLogonColor = if ($ChangeAtLogonFailed) { "Yellow" } else { "" }
+$LockedIssueText = if ($User.LockedOut) { "Account was locked" } else { "None" }
+$LockedIssueColor = if ($User.LockedOut) { "Yellow" } else { "" }
 
-if ($ChangeAtLogonFailed) {
-    Write-Host "Change at sign-in : $ChangeAtLogonText" -ForegroundColor Yellow
-}
-else {
-    Write-Host "Change at sign-in : $ChangeAtLogonText"
-}
-
-if ($User.LockedOut) {
-    Write-Host "Additional issue  : Account was locked" `
-        -ForegroundColor Yellow
-}
-else {
-    Write-Host "Additional issue  : None"
-}
+Write-SdtHeader -Title "Ticket Summary"
+Write-SdtField -Label "User" -Value $User.SamAccountName -Width 18
+Write-SdtField -Label "Action performed" -Value "Password reset" -Width 18
+Write-SdtField -Label "Result" -Value "Successful" -Width 18
+Write-SdtField -Label "Change at sign-in" -Value $ChangeAtLogonText -Width 18 -Color $ChangeAtLogonColor
+Write-SdtField -Label "Additional issue" -Value $LockedIssueText -Width 18 -Color $LockedIssueColor
 
 exit 0

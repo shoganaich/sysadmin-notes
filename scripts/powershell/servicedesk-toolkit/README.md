@@ -42,6 +42,10 @@ Finds which device keeps locking out an account, by reading lockout events (Even
 - Option to search every domain controller if the PDC emulator has no events
 - Next steps for the most common causes (saved credentials, phones, mapped drives)
 
+#### List Locked Accounts
+
+Queries the PDC emulator for all currently locked-out AD user accounts, sorted newest first, and lets you unlock one directly from the list.
+
 #### View Group Memberships
 
 Display the groups assigned to a user, including:
@@ -49,6 +53,10 @@ Display the groups assigned to a user, including:
 - Group name
 - Group category
 - Group scope
+
+#### Compare User Groups
+
+Compares Active Directory group memberships between a reference user and a target user, showing groups missing from the target, extra groups, shared count, and an option to copy missing groups to the clipboard.
 
 #### Find Group Approver
 
@@ -107,15 +115,32 @@ One-screen health check of a remote computer:
 
 Connects over WinRM, and falls back to DCOM (RPC) when WinRM is not available.
 
+#### Remote Event Log Errors
+
+Reads the 15 newest Error and Critical events from a remote computer's Application and System logs using `Get-WinEvent` over a configurable lookback window (default 24 hours, up to 30 days).
+
+#### OS Build & Patches (KB)
+
+Queries a remote computer via CIM (`Win32_OperatingSystem`, `StdRegProv`, `Win32_QuickFixEngineering`) for OS version/build/UBR, 4-point pending reboot indicators, and installed KBs with interactive filtering and clipboard summary.
+
 #### Check LAPS Information
 
-Review Local Administrator Password Solution (LAPS) details for a computer, including:
+Review Local Administrator Password Solution (LAPS) details for a computer:
 
-- Computer account lookup
-- LAPS password expiry information
-- Local administrator account details
+- Reads only non-secret expiration metadata first (does not decrypt the LAPS password or fire DC Event 4662 until requested)
+- Copy password to clipboard with 60-second or keypress auto-clear
+- On-screen display clears both screen and scrollback buffer (`ESC[3J`) when dismissed
+- Records access events in the audit log (never writes passwords)
 
 ### Remote Actions
+
+#### Signed-In Users & Logoff
+
+Lists active console and RDP sessions via `quser.exe` (with CIM fallback) and supports confirmed remote session logoff via `logoff.exe`.
+
+#### Processes & Installed Apps
+
+Shows the top 15 remote processes by RAM with safe end-task (blocks ending core Windows OS, Windows Defender, and CrowdStrike processes, and re-verifies PID-to-name before termination) plus an `[A]` view of installed applications read from the Uninstall registry hives (never `Win32_Product`).
 
 #### Send Message to User
 
@@ -133,6 +158,10 @@ Runs a Group Policy update on a remote computer:
 
 - Uses `Invoke-GPUpdate` to refresh computer policy, signed-in user policy, or both
 - Falls back to PowerShell remoting (computer policy only) when the Group Policy module isn't installed
+
+#### Remote Reboot / Shutdown
+
+Remotely restarts or shuts down a computer with `Restart-Computer` / `Stop-Computer` after confirmation, with an optional live ping watch until the machine comes back online.
 
 ### Network / DNS-DHCP Tools
 
@@ -156,9 +185,14 @@ Review relevant DNS and DHCP details for a target device or record, including:
 #### Reset Password
 
 - Displays account details before resetting
-- Supports hidden password entry
-- Confirms the password before applying it
-- Optionally requires a password change at next sign-in
+- Alerts and asks extra confirmation on privileged accounts (`adminCount = 1`)
+- Supports hidden password entry using unmanaged BSTR `SecureString` comparison
+- Warns when `PasswordNeverExpires` blocks `ChangePasswordAtLogon`
+- Logs the action to the audit log without ever recording passwords
+
+#### View & Verify Audit Log
+
+Read-only viewer for the monthly append-only, SHA-256 hash-chained JSONL audit log (`logs/audit/sdt-audit-YYYY-MM.jsonl`), with keyword filtering and live tamper detection.
 
 ## Repository Structure
 
@@ -166,23 +200,35 @@ Review relevant DNS and DHCP details for a target device or record, including:
 servicedesk-toolkit/
 |-- README.md
 |-- servicedesk-toolkit.bat        # Double-click launcher
-|-- servicedesk-toolkit.ps1        # Menu (runs the tools in one session)
+|-- servicedesk-toolkit.ps1        # Menu & shortcut dispatcher (runs tools in one session)
+|-- lib/
+|   `-- ServiceDeskToolkit.psm1    # Shared AD/CIM/UI/security helpers & hash-chained audit logger
+|-- tests/
+|   `-- ServiceDeskToolkit.Tests.ps1 # Pester compatibility, security AST, and unit tests
 `-- scripts/
     |-- search-user.ps1
     |-- check-account-status.ps1
+    |-- list-locked-accounts.ps1
     |-- find-lockout-source.ps1
     |-- view-user-groups.ps1
+    |-- compare-user-groups.ps1
     |-- find-group-approver.ps1
     |-- search-computer.ps1
     |-- test-computer-connectivity.ps1
     |-- view-computer-details.ps1
     |-- pc-health-check.ps1
+    |-- view-remote-events.ps1
+    |-- check-patches.ps1
     |-- check-laps-information.ps1
+    |-- check-logged-on-user.ps1
+    |-- remote-processes.ps1
     |-- send-user-message.ps1
     |-- remote-gpupdate.ps1
+    |-- remote-reboot.ps1
     |-- check-dns-dhcp.ps1
     |-- unlock-account.ps1
-    `-- reset-password.ps1
+    |-- reset-password.ps1
+    `-- view-audit-log.ps1
 ```
 
 ## Requirements
@@ -315,14 +361,14 @@ AD administration (creating users, changing group memberships, editing accounts)
 
 Ideas for future versions:
 
-- [ ] Audit log: ask for a ticket number and log every unlock and password reset to a CSV
+- [x] Audit log: tamper-evident SHA-256 hash-chained JSONL log for administrative and LAPS actions
 - [ ] Copy the ticket summary to the clipboard
 - [ ] Search users by email address and UPN, not only username and display name
 - [ ] Show the real last sign-in time (`lastLogon` from every DC, not `LastLogonDate`)
 - [ ] Show nested group memberships
 - [ ] BitLocker recovery key lookup
 - [ ] Check sign-in restrictions (logon hours, "Log on to" computers)
-- [ ] Shared module for the code repeated across the tool scripts
+- [x] Shared module for the code repeated across the tool scripts (`lib/ServiceDeskToolkit.psm1`)
 
 ## Disclaimer
 

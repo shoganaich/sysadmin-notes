@@ -57,7 +57,7 @@ Step-by-step procedures written for real support work, with safety checks and es
 
 | Script | Language | What it does |
 |---|---|---|
-| [Service Desk Toolkit](scripts/powershell/servicedesk-toolkit/) | PowerShell + Batch | Menu-driven toolkit for Service Desk tickets: AD user and computer lookups, lockout source, unlocks and password resets, LAPS, PC health check, user messages, and remote Group Policy updates |
+| [Service Desk Toolkit](scripts/powershell/servicedesk-toolkit/) | PowerShell + Batch | Menu- and command-driven toolkit for Service Desk tickets with a shared `.psm1` module, tamper-evident audit log, and Pester tests: AD user/group/lockout tools, password resets, LAPS, health/event/patch checks, processes & installed apps, signed-in sessions, remote reboot, and GP updates |
 | [Windows Cleanup](scripts/powershell/windows-cleanup/) | PowerShell | Automated version of the cleanup procedure, with a report of what was done and how much space was recovered |
 | [Service Manager](scripts/powershell/service-manager/) | PowerShell | Check, start, stop, or restart a service across many computers using number ranges like `070-085` |
 | [Shift Log](scripts/powershell/shift-log/) | PowerShell + Batch | Terminal editor for shift reports: planned work, timestamped entries, carry-over of open items to the next shift, and a report ready to copy into a handover |
