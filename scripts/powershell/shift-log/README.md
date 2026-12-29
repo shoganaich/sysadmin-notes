@@ -101,7 +101,7 @@ Any setting you leave out uses its default, so the file can be as short as:
   "company": "Example Port Ltd",
   "technician": "Jane Doe",
   "shifts": ["Morning", "Afternoon", "Night"],
-  "entryCategories": ["Incident", "Request", "RDT Replacement", "GPS Report"]
+  "entryCategories": ["Incident", "Request", "Hardware Replacement", "GPS Report"]
 }
 ```
 
