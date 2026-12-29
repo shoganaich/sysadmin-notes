@@ -1,0 +1,9 @@
+{"timestamp":"2026-12-29T14:10:00Z","level":"info","service":"ingest","message":"Batch started","batch_id":"b-101"}
+{"timestamp":"2026-12-29T14:10:05Z","level":"info","service":"ingest","message":"Processed 500 records","duration_ms":120}
+{"timestamp":"2026-12-29T14:10:12Z","level":"warn","service":"enricher","message":"Rate limit approaching for provider=geoip (92%)"}
+{"timestamp":"2026-12-29T14:10:18Z","level":"error","service":"enricher","message":"Upstream HTTP 503 from 10.20.30.40 after 5001ms","error":"ServiceUnavailable"}
+{"timestamp":"2026-12-29T14:10:19Z","level":"error","service":"enricher","message":"Upstream HTTP 503 from 10.20.30.41 after 5012ms","error":"ServiceUnavailable"}
+{"timestamp":"2026-12-29T14:10:21Z","level":"error","service":"enricher","message":"Upstream HTTP 503 from 10.20.30.40 after 5004ms","error":"ServiceUnavailable"}
+{"timestamp":"2026-12-29T14:10:25Z","level":"error","service":"storage","message":"Failed to write object 550e8400-e29b-41d4-a716-446655440000: disk quota exceeded"}
+{bad json line here
+{"timestamp":"2026-12-29T14:11:00Z","level":"info","service":"ingest","message":"Batch completed with partial errors"}
