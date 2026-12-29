@@ -26,7 +26,7 @@ To study a topic, use the [study prompt](study-prompt.md).
 | 12 | [Azure](#12-azure) | 0/5 | ⬜ Not started | |
 | 13 | [Automation: Ansible, Terraform, CI/CD](#13-automation-ansible-terraform-cicd) | 0/6 | ⬜ Not started | |
 
-**Active focus (max 2 at a time):** Phase 1 (Networking) and Phase 3 (Active Directory), wrapping up quick wins in Phases 5–6 along the way, then moving to Phase 7 (Entra ID & Intune).
+**Active focus (max 2 at a time):** Phase 1 (Networking) and Phase 3 (Active Directory), wrapping up quick wins in Phases 5-6 along the way, then moving to Phase 7 (Entra ID & Intune).
 
 **Target milestone:** Finishing **Stages 1 & 2** is the *"ready to apply for Junior Sysadmin"* checkpoint. Stages 3 & 4 build towards Mid-level / Infrastructure Sysadmin.
 
@@ -173,7 +173,7 @@ Most organizations now run hybrid: on-premises AD synced to Entra ID, with devic
 
 **Certification:** MD-102 (Microsoft 365 Certified: Endpoint Administrator Associate)
 
-> **Checkpoint — Junior Sysadmin ready:** Once Stages 1 and 2 are complete (plus 3–5 sanitized case studies), you have the core skills needed to apply for Junior Windows / Hybrid Sysadmin roles.
+> **Checkpoint (Junior Sysadmin ready):** Once Stages 1 and 2 are complete (plus 3-5 sanitized case studies), you have the core skills needed to apply for Junior Windows / Hybrid Sysadmin roles.
 
 ---
 
