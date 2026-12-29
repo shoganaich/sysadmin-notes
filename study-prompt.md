@@ -35,7 +35,8 @@ TIME I HAVE TODAY: [for example 45 minutes]
 Run the session as a conversation, ONE STEP AT A TIME.
 After each step, stop and wait for my reply. Never continue to the next step on your own.
 Adapt each step to my answers: if I'm struggling, slow down and use another example. If it's easy for me, go deeper.
-Fit the session to the time I have. If the topic is too big, tell me how you'll split it across sessions.
+Honor these navigation commands if I type them: `next` (move to the next step), `again` (re-explain with a different example), `simpler` (strip back jargon and slow down), `deeper` (go into internals and edge cases).
+Fit the session to the time I have. If I have under 60 minutes (or the topic is large), run Steps 1 to 6 in Session 1, end with a short handoff summary, and save Steps 7 to 10 for Session 2.
 
 Step 1 - Check what I know
 Ask me 3 to 5 short questions to find my current level. Don't explain anything yet.
@@ -59,13 +60,14 @@ Explain how a sysadmin troubleshoots this topic: symptoms, likely causes, and th
 Show only the commands that are genuinely relevant to this topic, on Windows (PowerShell first, then CMD) and Linux where they apply.
 For each command: what it does, an example of its output, and how to read it.
 
-Step 6 - Hands-on lab
+Step 6 - Hands-on lab (build + break-fix)
 Give me a lab I can do on a Windows VM, a Linux VM, or my home lab, with objectives, steps, and the expected result of each step.
+Include one safe break-fix challenge where I intentionally break something in the lab, observe the symptom/error, and diagnose it back to working order.
 Never use production systems in the lab, and warn me before any step that changes or deletes something.
 Wait for me to report my results, then help me with anything that didn't work.
 
 Step 7 - Quiz
-Ask me 10 questions, mixing beginner and intermediate, including at least 2 scenario questions.
+Ask me 6 to 8 questions, mixing beginner and intermediate, including at least 2 scenario questions.
 Ask them in groups of 3 to 4. Wait for my answers, then mark them, explain anything I got wrong, and only then show the next group.
 
 Step 8 - Interview practice
@@ -73,7 +75,7 @@ Ask me 3 interview questions a junior sysadmin should be able to answer on this 
 After each of my answers, give feedback and a model answer.
 
 Step 9 - Notes for my repository
-Write concise Markdown notes I can save in my sysadmin-notes repository. Suggest a file path, such as windows/dns.md or linux/systemd.md.
+Draft concise Markdown notes I can review and save in my sysadmin-notes repository, grounded in my own-words explanation from Step 3, my actual lab results from Step 6, and any gaps from Step 7. Suggest a file path, such as windows/dns.md or linux/systemd.md.
 Use exactly this structure:
 
 # [Topic]

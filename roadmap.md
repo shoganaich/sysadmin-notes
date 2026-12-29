@@ -10,25 +10,27 @@ To study a topic, use the [study prompt](study-prompt.md).
 
 ## Status
 
-| # | Phase | Status | Evidence in this repo |
-|---|---|---|---|
-| 1 | [Networking fundamentals](#1-networking-fundamentals) | 🟡 In progress | [Port cheatsheet](windows/network-port-cheatsheet.md) |
-| 2 | [Windows fundamentals](#2-windows-fundamentals) | 🟡 In progress | [Procedures](windows/procedures/), [Windows Cleanup](scripts/powershell/windows-cleanup/), [Common commands](windows/common-commands.md) |
-| 3 | [Active Directory](#3-active-directory) | 🟡 In progress | [Service Desk Toolkit](scripts/powershell/servicedesk-toolkit/) |
-| 4 | [DNS and DHCP](#4-dns-and-dhcp) | 🟡 In progress | [DNS/DHCP check](scripts/powershell/servicedesk-toolkit/scripts/check-dns-dhcp.ps1) |
-| 5 | [PowerShell](#5-powershell) | 🟡 In progress | [Service Desk Toolkit](scripts/powershell/servicedesk-toolkit/), [Service Manager](scripts/powershell/service-manager/), [Shift Log](scripts/powershell/shift-log/), [GPS Locator](scripts/powershell/gps-locator/) |
-| 6 | [Git](#6-git) | 🟡 In progress | This repository |
-| 7 | [Entra ID, Intune, and Microsoft 365](#7-entra-id-intune-and-microsoft-365) | ⏭️ Next | |
-| 8 | [Linux administration](#8-linux-administration) | 🟡 Started | [Git config scripts](scripts/bash/git-config-scripts/), [SSH config scripts](scripts/bash/ssh-config-scripts/), [Linux procedures](linux/procedures/) |
-| 9 | [Backups and recovery](#9-backups-and-recovery) | ⬜ Not started | |
-| 10 | [Docker](#10-docker) | ⬜ Not started | |
-| 11 | [Monitoring](#11-monitoring) | ⬜ Not started | |
-| 12 | [Azure](#12-azure) | ⬜ Not started | |
-| 13 | [Automation: Ansible, Terraform, CI/CD](#13-automation-ansible-terraform-cicd) | ⬜ Not started | |
+| # | Phase | Progress | Status | Evidence in this repo |
+|---|---|---|---|---|
+| 1 | [Networking fundamentals](#1-networking-fundamentals) | 2/10 | 🎯 Focus | [Port cheatsheet](windows/network-port-cheatsheet.md) |
+| 2 | [Windows fundamentals](#2-windows-fundamentals) | 4/11 | 🟡 In progress | [Procedures](windows/procedures/), [Windows Cleanup](scripts/powershell/windows-cleanup/), [Common commands](windows/common-commands.md), [Remote events](scripts/powershell/servicedesk-toolkit/scripts/view-remote-events.ps1) |
+| 3 | [Active Directory](#3-active-directory) | 5/13 | 🎯 Focus | [Service Desk Toolkit](scripts/powershell/servicedesk-toolkit/) |
+| 4 | [DNS and DHCP](#4-dns-and-dhcp) | 2/7 | 🟡 In progress | [DNS/DHCP check](scripts/powershell/servicedesk-toolkit/scripts/check-dns-dhcp.ps1) |
+| 5 | [PowerShell](#5-powershell) | 7/9 | 🟡 Almost done | [Service Desk Toolkit](scripts/powershell/servicedesk-toolkit/) ([module](scripts/powershell/servicedesk-toolkit/lib/ServiceDeskToolkit.psm1), [tests](scripts/powershell/servicedesk-toolkit/tests/ServiceDeskToolkit.Tests.ps1)), [Service Manager](scripts/powershell/service-manager/), [Shift Log](scripts/powershell/shift-log/), [GPS Locator](scripts/powershell/gps-locator/) |
+| 6 | [Git](#6-git) | 4/6 | 🟡 Almost done | This repository, [Git config scripts](scripts/bash/git-config-scripts/), [gitd](scripts/bash/gitd/) |
+| 7 | [Entra ID, Intune, and Microsoft 365](#7-entra-id-intune-and-microsoft-365) | 0/12 | ⏭️ Next | |
+| 8 | [Linux administration](#8-linux-administration) | 2/9 | 🟡 Started | [Git config scripts](scripts/bash/git-config-scripts/), [SSH config scripts](scripts/bash/ssh-config-scripts/), [Linux procedures](linux/procedures/) |
+| 9 | [Backups and recovery](#9-backups-and-recovery) | 0/4 | ⬜ Not started | |
+| 10 | [Docker](#10-docker) | 0/4 | ⬜ Not started | |
+| 11 | [Monitoring](#11-monitoring) | 0/4 | ⬜ Not started | |
+| 12 | [Azure](#12-azure) | 0/5 | ⬜ Not started | |
+| 13 | [Automation: Ansible, Terraform, CI/CD](#13-automation-ansible-terraform-cicd) | 0/6 | ⬜ Not started | |
 
-**Currently working on:** finishing phases 1-5, then Entra ID and Intune.
+**Active focus (max 2 at a time):** Phase 1 (Networking) and Phase 3 (Active Directory), wrapping up quick wins in Phases 5–6 along the way, then moving to Phase 7 (Entra ID & Intune).
 
-**Certifications planned:** MD-102 (Endpoint Administrator) → AZ-900 → AZ-104.
+**Target milestone:** Finishing **Stages 1 & 2** is the *"ready to apply for Junior Sysadmin"* checkpoint. Stages 3 & 4 build towards Mid-level / Infrastructure Sysadmin.
+
+**Certifications planned:** MD-102 (Endpoint Administrator) → AZ-104 (Azure Administrator). *(AZ-900 is optional as a quick warm-up before AZ-104.)*
 
 ---
 
@@ -47,6 +49,7 @@ The core of Service Desk and junior sysadmin work. Most tickets come down to one
 - [ ] VLANs
 - [x] TCP vs UDP, and why UDP can't be tested with a port test
 - [x] Common ports and what uses them
+- [ ] TLS/HTTPS certificates: CAs, self-signed certs, expiry, and common cert errors
 - [ ] Explain what happens when you open `google.com`, step by step
 - [ ] Explain why one device reaches the internet and another doesn't
 
@@ -67,6 +70,8 @@ The core of Service Desk and junior sysadmin work. Most tickets come down to one
 - [x] Boot process and recovery (WinRE, BCDBoot, offline DISM and SFC)
 - [ ] BitLocker and recovery keys
 - [ ] Microsoft Defender basics
+- [ ] Windows Server basics: NTFS vs Share permissions, file shares, and print management
+- [ ] Virtualization / lab basics (Hyper-V or Proxmox): snapshots, virtual switches, test DC + client
 
 **Evidence:** [UEFI boot recovery](windows/procedures/winre-uefi-recovery.md), [advanced recovery](windows/procedures/winre-uefi-advanced-troubleshooting.md), [cleanup procedure](windows/procedures/windows-cleanup.md) and [script](scripts/powershell/windows-cleanup/), [Service Manager](scripts/powershell/service-manager/), [Remote Event Log Errors](scripts/powershell/servicedesk-toolkit/scripts/view-remote-events.ps1)
 
@@ -120,7 +125,7 @@ The core of Service Desk and junior sysadmin work. Most tickets come down to one
 - [x] Write Pester tests
 - [ ] Run PSScriptAnalyzer and fix its findings
 
-**Evidence:** [Service Desk Toolkit](scripts/powershell/servicedesk-toolkit/), [Service Manager](scripts/powershell/service-manager/), [Windows Cleanup](scripts/powershell/windows-cleanup/), [Shift Log](scripts/powershell/shift-log/) (config file, search, archiving), [GPS Locator](scripts/powershell/gps-locator/) (parses NMEA data from a remote computer's log)
+**Evidence:** [Service Desk Toolkit](scripts/powershell/servicedesk-toolkit/) ([ServiceDeskToolkit.psm1](scripts/powershell/servicedesk-toolkit/lib/ServiceDeskToolkit.psm1), [Pester tests](scripts/powershell/servicedesk-toolkit/tests/ServiceDeskToolkit.Tests.ps1)), [Service Manager](scripts/powershell/service-manager/), [Windows Cleanup](scripts/powershell/windows-cleanup/), [Shift Log](scripts/powershell/shift-log/) (config file, search, archiving), [GPS Locator](scripts/powershell/gps-locator/) (parses NMEA data from a remote computer's log)
 
 ### 6. Git
 
@@ -133,7 +138,7 @@ The core of Service Desk and junior sysadmin work. Most tickets come down to one
 - [ ] Branches and pull requests
 - [ ] Undo mistakes safely: `restore`, `revert`, `reset`, `rebase -i`
 
-**Evidence:** this repository and the [Git config scripts](scripts/bash/git-config-scripts/)
+**Evidence:** this repository, [Git config scripts](scripts/bash/git-config-scripts/), and [gitd](scripts/bash/gitd/)
 
 ---
 
@@ -168,9 +173,13 @@ Most organizations now run hybrid: on-premises AD synced to Entra ID, with devic
 
 **Certification:** MD-102 (Microsoft 365 Certified: Endpoint Administrator Associate)
 
+> **Checkpoint — Junior Sysadmin ready:** Once Stages 1 and 2 are complete (plus 3–5 sanitized case studies), you have the core skills needed to apply for Junior Windows / Hybrid Sysadmin roles.
+
 ---
 
 ## Stage 3: Running services
+
+*Builds from Junior Sysadmin towards Mid-level / Infrastructure roles.*
 
 ### 8. Linux administration
 
@@ -181,6 +190,7 @@ Most organizations now run hybrid: on-premises AD synced to Entra ID, with devic
 - [ ] Storage: `lsblk`, `mount`, `df -h`, `/etc/fstab`
 - [ ] Permissions: `chmod`, `chown`, `umask`
 - [ ] Networking: `ip addr`, `ip route`, `ss -tulpn`
+- [ ] Firewall basics (`ufw`, `firewalld`, or `nftables`)
 - [ ] Package management (`apt`/`dnf`) and updates
 - [x] SSH: keys, config, hardening
 - [x] Bash scripting with `set -euo pipefail`
