@@ -2,6 +2,10 @@
 
 set -euo pipefail
 
+SSH_ERRORS=""
+trap 'if [[ -n "$SSH_ERRORS" ]]; then rm -f "$SSH_ERRORS"; fi' EXIT
+
+main() {
 # SSH client configuration for remote access to my servers and VMs
 
 SSH_DIR="$HOME/.ssh"
@@ -87,7 +91,6 @@ echo "==> Checking the SSH config"
 
 # ssh -G prints the settings it would use for a host, without connecting
 SSH_ERRORS="$(mktemp)"
-trap 'rm -f "$SSH_ERRORS"' EXIT
 
 if ! RESOLVED="$(ssh -F "$SSH_CONFIG" -G example.invalid 2> "$SSH_ERRORS")"; then
     echo "ERROR: ssh can't read $SSH_CONFIG:"
@@ -119,3 +122,6 @@ echo "  $(cat "$SERVER_KEY.pub")"
 
 echo
 echo "Done."
+}
+
+main "$@"

@@ -14,17 +14,31 @@ Run it with no arguments and you get an fzf menu for the things I do most: stagi
 
 ## Install
 
+Single command (downloads `gitd` into `~/.local/bin/gitd`; run it again to update):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/shoganaich/sysadmin-notes/refs/heads/main/scripts/bash/gitd/install-gitd.sh | bash
+```
+
+To remove it:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/shoganaich/sysadmin-notes/refs/heads/main/scripts/bash/gitd/install-gitd.sh | bash -s -- --uninstall
+```
+
+Or from a cloned repo (this links `~/.local/bin/gitd` to the script here, so a `git pull` updates it too):
+
 ```bash
 ./install-gitd.sh
 ```
 
-This links `~/.local/bin/gitd` to the script here, so a `git pull` of this repo updates it too. If `~/.local/bin` isn't on your `PATH`, the installer tells you. On fish:
+If `~/.local/bin` isn't on your `PATH`, the installer tells you. On fish:
 
 ```bash
 fish_add_path ~/.local/bin
 ```
 
-To remove it: `./install-gitd.sh --uninstall`
+To remove a local link: `./install-gitd.sh --uninstall`
 
 ## The menu
 

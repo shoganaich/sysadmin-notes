@@ -38,6 +38,12 @@ ssh-keygen -t ed25519 -f ~/.ssh/id_serveracess -C "server access"
 Copy the key pair to `~/.ssh`, then run:
 
 ```bash
+curl -fsSL https://raw.githubusercontent.com/shoganaich/sysadmin-notes/refs/heads/main/scripts/bash/ssh-config-scripts/configure-ssh-client.sh | bash
+```
+
+Or from a cloned repo:
+
+```bash
 ./configure-ssh-client.sh
 ```
 

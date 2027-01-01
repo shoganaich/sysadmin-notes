@@ -79,6 +79,7 @@ Step-by-step procedures written for real support work, with safety checks and es
 | [SSH Config Scripts](scripts/bash/ssh-config-scripts/) | Bash | Sets up my PC to use my server access key automatically, and on a new VM authorizes that key for every user and hardens the SSH server |
 | [gitd](scripts/bash/gitd/) | Bash + fzf | Interactive git front end that pushes, fetches, and pulls on all remotes at once, keeps them in sync, and has commit message, conflict, undo, tag, and clone tools |
 | [Docker Install](scripts/bash/docker-install/) | Bash | Sets up Docker's official repo and installs Docker Engine on Ubuntu, Debian, Raspberry Pi OS, RHEL, CentOS, Fedora, AlmaLinux, Rocky Linux, and Oracle Linux (or from static binaries on other distros) |
+| [Debian 13 VM Setup](scripts/bash/debian-13-vm-setup/) | Bash | First-run setup for a fresh Debian 13 (trixie) VM: updates, admin tools, guest agent, unattended-upgrades, UFW, fail2ban (`backend = systemd`), journald limits, plus optional SSH hardening and Docker |
 
 ---
 
@@ -122,6 +123,7 @@ sysadmin-notes/
     │   ├── shift-log/
     │   └── windows-cleanup/
     └── bash/
+        ├── debian-13-vm-setup/
         ├── docker-install/
         ├── git-config-scripts/
         ├── ssh-config-scripts/

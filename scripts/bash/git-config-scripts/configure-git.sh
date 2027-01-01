@@ -4,8 +4,9 @@ set -euo pipefail
 
 # Git Configuration
 
-GIT_NAME="shoganaich"
-GIT_EMAIL="shoganaich@tutanota.com"
+main() {
+local GIT_NAME="shoganaich"
+local GIT_EMAIL="shoganaich@tutanota.com"
 
 SSH_DIR="$HOME/.ssh"
 AUTH_KEY="$SSH_DIR/id_gitauth"
@@ -155,3 +156,6 @@ echo "  $SIGN_KEY"
 
 echo
 echo "Done."
+}
+
+main "$@"

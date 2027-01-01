@@ -8,6 +8,7 @@ set -euo pipefail
 # 3. Adds a forgejo remote for the same owner/repo on the Forgejo server.
 # Other remotes are left as they are. Branches that tracked origin track github after the rename.
 
+main() {
 GITHUB_HOST="github.com"
 GITHUB_REMOTE="github"
 FORGEJO_HOST="git.wyrmnet.link"
@@ -128,3 +129,6 @@ git remote -v
 
 echo
 echo "Done."
+}
+
+main "$@"

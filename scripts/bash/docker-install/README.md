@@ -43,6 +43,21 @@ Bash script that prepares a Linux machine and installs Docker Engine, following 
 
 ## Usage
 
+### Quick run (single command)
+
+```bash
+# Preview everything without root or changing anything
+curl -fsSL https://raw.githubusercontent.com/shoganaich/sysadmin-notes/refs/heads/main/scripts/bash/docker-install/install-docker.sh | bash -s -- --dry-run
+
+# Install Docker Engine
+curl -fsSL https://raw.githubusercontent.com/shoganaich/sysadmin-notes/refs/heads/main/scripts/bash/docker-install/install-docker.sh | sudo bash
+
+# Pass options after -- (for example, add a user to the docker group)
+curl -fsSL https://raw.githubusercontent.com/shoganaich/sysadmin-notes/refs/heads/main/scripts/bash/docker-install/install-docker.sh | sudo bash -s -- --user alice
+```
+
+### From a cloned repo
+
 ```bash
 # See what it would do without root or changing anything
 ./install-docker.sh --dry-run

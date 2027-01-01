@@ -9,6 +9,7 @@ set -euo pipefail
 #   ./configure-ssh-server.sh "ssh-ed25519 AAAA... comment"
 #   ./configure-ssh-server.sh            (asks you to paste the key)
 
+main() {
 # Root login: "prohibit-password" allows root with a key only, "no" blocks root entirely
 PERMIT_ROOT_LOGIN="prohibit-password"
 
@@ -273,3 +274,6 @@ echo "  ssh ${AUTHORIZED_USERS[-1]}@${ADDRESS:-$(hostname)}"
 
 echo
 echo "Done."
+}
+
+main "$@"

@@ -47,10 +47,22 @@ Run `configure-git.sh` first, because `configure-remotes.sh` needs that SSH setu
 Configure Git (run once per machine):
 
 ```bash
+curl -fsSL https://raw.githubusercontent.com/shoganaich/sysadmin-notes/refs/heads/main/scripts/bash/git-config-scripts/configure-git.sh | bash
+```
+
+Or from a cloned repo:
+
+```bash
 ./configure-git.sh
 ```
 
 Configure a repository's remotes (run from inside the repository):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/shoganaich/sysadmin-notes/refs/heads/main/scripts/bash/git-config-scripts/configure-remotes.sh | bash
+```
+
+Or from a cloned repo:
 
 ```bash
 cd /path/to/repository
