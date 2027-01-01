@@ -6,7 +6,7 @@ Bash script for the first-run setup of a fresh **Debian 13 ("trixie")** VM. It's
 
 1. **Checks the OS** safely from `/etc/os-release` and stops if it isn't Debian 13 (`trixie`), unless you pass `--force`.
 2. **Fixes CD-ROM lines and updates the system:** comments out any leftover `deb cdrom:` line in `/etc/apt/sources.list` (common on fresh ISO installs), then runs `apt-get update`, `full-upgrade`, and `autoremove`.
-3. **Installs everyday admin tools:** `sudo`, `curl`, `wget`, `ca-certificates`, `gnupg`, `git`, `vim`, `nano`, `tmux`, `htop`, `ncdu`, `tree`, `jq`, `rsync`, `unzip`, `iproute2`, `dnsutils`, `lsof`, `less`, and `bash-completion`.
+3. **Installs everyday admin tools:** `sudo`, `curl`, `wget`, `ca-certificates`, `gnupg`, `git`, `vim`, `nano`, `tmux`, `htop`, `ncdu`, `tree`, `jq`, `rsync`, `unzip`, `iproute2`, `bind9-dnsutils`, `lsof`, `less`, and `bash-completion`.
 4. **Installs the right guest agent** automatically using `systemd-detect-virt`:
    - `kvm` / `qemu` (Proxmox, libvirt) → `qemu-guest-agent`
    - `vmware` → `open-vm-tools`

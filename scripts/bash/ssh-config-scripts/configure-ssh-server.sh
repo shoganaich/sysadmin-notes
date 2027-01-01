@@ -2,6 +2,16 @@
 
 set -euo pipefail
 
+# Debian's plain `su` (without `-`) keeps the non-root PATH, which omits sbin directories.
+for _sbin in /usr/local/sbin /usr/sbin /sbin; do
+    case ":$PATH:" in
+        *":$_sbin:"*) ;;
+        *) PATH="${PATH:+$PATH:}$_sbin" ;;
+    esac
+done
+unset _sbin
+export PATH
+
 # SSH server setup for a new VM: authorize my key for every user, then harden sshd.
 #
 # Usage, as root:

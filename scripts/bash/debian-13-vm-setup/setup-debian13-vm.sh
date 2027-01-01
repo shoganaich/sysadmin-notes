@@ -2,6 +2,16 @@
 
 set -euo pipefail
 
+# Debian's plain `su` (without `-`) keeps the non-root PATH, which omits sbin directories.
+for _sbin in /usr/local/sbin /usr/sbin /sbin; do
+    case ":$PATH:" in
+        *":$_sbin:"*) ;;
+        *) PATH="${PATH:+$PATH:}$_sbin" ;;
+    esac
+done
+unset _sbin
+export PATH
+
 # Initial setup for a fresh Debian 13 ("trixie") VM.
 # Safe to re-run; use --dry-run to preview every step without making changes.
 #
@@ -63,7 +73,7 @@ BASE_PACKAGES=(
     rsync
     unzip
     iproute2
-    dnsutils
+    bind9-dnsutils
     lsof
     less
     bash-completion
@@ -404,9 +414,15 @@ step_guest_agent() {
             echo "  detected hypervisor: $DETECTED_VIRT (installing qemu-guest-agent)"
             run_cmd env DEBIAN_FRONTEND=noninteractive apt-get install -y qemu-guest-agent
             if systemd_active; then
-                run_cmd systemctl enable --now qemu-guest-agent.service
+                local qga_state
+                qga_state="$(systemctl is-enabled qemu-guest-agent.service 2> /dev/null || true)"
+                if [[ "$qga_state" == "static" ]]; then
+                    run_cmd systemctl start qemu-guest-agent.service
+                else
+                    run_cmd systemctl enable --now qemu-guest-agent.service
+                fi
             elif [[ $DRY_RUN -eq 1 ]]; then
-                echo "[dry-run] systemctl enable --now qemu-guest-agent.service (if systemd is active)"
+                echo "[dry-run] systemctl start qemu-guest-agent.service (or enable --now if not static)"
             fi
             GUEST_AGENT_STATUS="qemu-guest-agent"
             ;;
@@ -576,7 +592,7 @@ step_fail2ban() {
         return 0
     fi
 
-    run_cmd env DEBIAN_FRONTEND=noninteractive apt-get install -y fail2ban
+    run_cmd env DEBIAN_FRONTEND=noninteractive apt-get install -y fail2ban python3-systemd
 
     # Debian 12/13 do not ship rsyslog by default, so /var/log/auth.log does not exist.
     # backend = systemd tells fail2ban to read journald directly.

@@ -107,9 +107,11 @@ if [[ $rc -eq 0 ]]; then
     ok=1
     assert_contains "deb13 apt full-upgrade" "$out" "apt-get full-upgrade -y" || ok=0
     assert_contains "deb13 base packages" "$out" "sudo curl wget ca-certificates" || ok=0
+    assert_contains "deb13 bind9-dnsutils" "$out" "bind9-dnsutils" || ok=0
     assert_contains "deb13 unattended-upgrades" "$out" "unattended-upgrades" || ok=0
     assert_contains "deb13 auto-reboot false by default" "$out" 'Automatic-Reboot "false"' || ok=0
     assert_contains "deb13 ufw OpenSSH" "$out" "ufw allow OpenSSH" || ok=0
+    assert_contains "deb13 fail2ban python3-systemd" "$out" "fail2ban python3-systemd" || ok=0
     assert_contains "deb13 fail2ban backend systemd" "$out" "backend = systemd" || ok=0
     assert_contains "deb13 journald cap" "$out" "SystemMaxUse=500M" || ok=0
     [[ $ok -eq 1 ]] && pass "Debian 13 (trixie) default dry-run"
@@ -251,6 +253,15 @@ for bad_case in \
     fi
 done
 [[ $bad_ok -eq 1 ]] && pass "Invalid inputs and unknown flags rejected"
+
+# 14. Minimal PATH without sbin (simulating Debian's plain `su` without `-`)
+out_su="$(PATH="/usr/local/bin:/usr/bin:/bin" OS_RELEASE_FILE="$DEB13" VIRT_OVERRIDE="none" DOCKER_INSTALL_ARCH="x86_64" bash "$SCRIPT" --dry-run --user root 2>&1)"
+rc_su=$?
+if [[ $rc_su -eq 0 ]]; then
+    assert_contains "plain su PATH finds usermod" "$out_su" "usermod -aG sudo root" && pass "Minimal non-root PATH (plain su) works"
+else
+    fail "Minimal non-root PATH exited $rc_su" "$out_su"
+fi
 
 echo
 echo "Summary: ${PASS} passed, ${FAIL} failed"
