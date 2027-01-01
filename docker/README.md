@@ -15,7 +15,8 @@ Notes, guides, and Docker Compose files for running services in Docker.
 
 ### Compose
 
-- [Compose](compose/README.md) - Docker Compose stacks I use and reuse
+- [Compose index](compose/README.md) - Folder layout and quick start for Compose stacks
+- [Checkmk](compose/checkmk/README.md) - Custom Checkmk 2.5 monitoring stack
 
 ### Related scripts
 

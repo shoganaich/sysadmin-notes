@@ -4,7 +4,7 @@ Docker Compose stacks for lab and self-hosted services.
 
 ## Included stacks
 
-Nothing here yet. Links are added as each stack is added.
+- [Checkmk](checkmk/README.md) - Checkmk 2.5 monitoring server with persistent site volume, RAM tmpfs, healthcheck, and `.env` config
 
 ## Folder layout
 

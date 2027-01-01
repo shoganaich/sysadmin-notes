@@ -1,0 +1,54 @@
+services:
+  checkmk:
+    image: ${CMK_IMAGE:-checkmk/check-mk-community:2.5.0-latest}
+    container_name: ${CMK_CONTAINER_NAME:-monitoring}
+    restart: unless-stopped
+    environment:
+      CMK_SITE_ID: ${CMK_SITE_ID:-cmk}
+      CMK_PASSWORD: ${CMK_PASSWORD:?Set CMK_PASSWORD in .env before starting}
+      TZ: ${TZ:-UTC}
+      # Optional: turn on Livestatus over TCP (also uncomment port 6557 below)
+      # CMK_LIVESTATUS_TCP: "on"
+      # Optional: SMTP smarthost for alert emails (no auth)
+      # MAIL_RELAY_HOST: ${MAIL_RELAY_HOST}
+    ports:
+      # Web UI (container port 5000). Bound to localhost so UFW isn't bypassed.
+      # Set CMK_HTTP_BIND=0.0.0.0 in .env for direct LAN access, or comment out
+      # this line if a reverse proxy on the shared 'proxy' network handles HTTP(S).
+      - "${CMK_HTTP_BIND:-127.0.0.1}:${CMK_HTTP_PORT:-8080}:5000"
+      # Agent Receiver port (needed to register Checkmk agents on monitored hosts)
+      - "${CMK_AGENT_BIND:-0.0.0.0}:${CMK_AGENT_PORT:-8000}:8000"
+      # Optional: Livestatus TCP (only enable on trusted networks)
+      # - "127.0.0.1:6557:6557"
+      # Optional: Event Console (syslog and SNMP traps)
+      # - "514:514/udp"
+      # - "162:162/udp"
+    volumes:
+      - monitoring:/omd/sites
+    tmpfs:
+      - /opt/omd/sites/${CMK_SITE_ID:-cmk}/tmp:uid=1000,gid=1000
+    healthcheck:
+      test: ["CMD-SHELL", "omd status ${CMK_SITE_ID:-cmk} > /dev/null 2>&1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    # Optional resource limits (tune to match the number of monitored hosts)
+    # mem_limit: 2g
+    # cpus: 2.0
+    # Optional: attach to a shared reverse-proxy network (also uncomment at the bottom)
+    # networks:
+    #   - proxy
+
+volumes:
+  monitoring:
+
+# Optional: uncomment after running `docker network create proxy`
+# networks:
+#   proxy:
+#     external: true

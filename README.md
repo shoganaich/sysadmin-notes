@@ -111,6 +111,7 @@ sysadmin-notes/
 │   │   ├── backups-and-restore.md
 │   │   └── cleanup-and-disk-space.md
 │   └── compose/
+│       └── checkmk/
 └── scripts/
     ├── powershell/
     │   ├── servicedesk-toolkit/
