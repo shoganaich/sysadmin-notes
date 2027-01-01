@@ -53,6 +53,14 @@ Step-by-step procedures written for real support work, with safety checks and es
 | [Arch / CachyOS Update Troubleshooting](linux/procedures/arch-update-troubleshooting.md) | An update gets blocked, pacman says an old package is "newer", or kernel updates show NVIDIA errors |
 | [Laptop Fan Control with NBFC](linux/procedures/laptop-fan-control-nbfc.md) | Laptop fan control doesn't work, there's no config for your model, or a fan follows the wrong temperature |
 
+### Docker
+
+| Section | Contents |
+|---|---|
+| [Docker Notes](docker/README.md) | Overview of my Docker notes, Compose stacks, and planned topics |
+| [Docker Docs](docker/docs/README.md) | Reference notes, common commands, and troubleshooting guides |
+| [Docker Compose](docker/compose/README.md) | Docker Compose stacks for lab and self-hosted services |
+
 ### Scripts
 
 | Script | Language | What it does |
@@ -67,6 +75,7 @@ Step-by-step procedures written for real support work, with safety checks and es
 | [Git Config Scripts](scripts/bash/git-config-scripts/) | Bash | Sets up Git identity, SSH authentication, and SSH commit signing on my Linux machines, and sets up a repository's GitHub and Forgejo remotes over SSH |
 | [SSH Config Scripts](scripts/bash/ssh-config-scripts/) | Bash | Sets up my PC to use my server access key automatically, and on a new VM authorizes that key for every user and hardens the SSH server |
 | [gitd](scripts/bash/gitd/) | Bash + fzf | Interactive git front end that pushes, fetches, and pulls on all remotes at once, keeps them in sync, and has commit message, conflict, undo, tag, and clone tools |
+| [Docker Install](scripts/bash/docker-install/) | Bash | Sets up Docker's official repo and installs Docker Engine on Ubuntu, Debian, Raspberry Pi OS, RHEL, CentOS, Fedora, AlmaLinux, Rocky Linux, and Oracle Linux (or from static binaries on other distros) |
 
 ---
 
@@ -90,6 +99,10 @@ sysadmin-notes/
 │   └── procedures/
 │       ├── arch-update-troubleshooting.md
 │       └── laptop-fan-control-nbfc.md
+├── docker/
+│   ├── README.md
+│   ├── docs/
+│   └── compose/
 └── scripts/
     ├── powershell/
     │   ├── servicedesk-toolkit/
@@ -100,6 +113,7 @@ sysadmin-notes/
     │   ├── shift-log/
     │   └── windows-cleanup/
     └── bash/
+        ├── docker-install/
         ├── git-config-scripts/
         ├── ssh-config-scripts/
         └── gitd/
@@ -110,7 +124,6 @@ sysadmin-notes/
 These sections will be added as the content is written:
 
 - **networking/** - Networking concepts and diagnostics
-- **docker/** - Docker and Docker Compose notes and examples
 - **monitoring/** - Monitoring, logging, and observability
 - **case-studies/** - Sanitized incident write-ups: symptom, investigation, root cause, fix
 - **homelab/** - Self-hosting and personal infrastructure

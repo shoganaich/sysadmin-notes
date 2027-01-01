@@ -10,6 +10,10 @@ scripts/powershell/shift-log/shift-log-config.json
 # Local Service Desk Toolkit audit logs
 scripts/powershell/servicedesk-toolkit/logs/
 
+# Docker Compose environment files with secrets (commit .env.example instead)
+docker/compose/**/.env
+docker/compose/**/.env.local
+
 # Reports or logs accidentally saved inside the repo
 *.log
 CleanupLog_*.txt

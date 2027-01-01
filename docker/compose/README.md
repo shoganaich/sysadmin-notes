@@ -1,0 +1,39 @@
+# Docker Compose
+
+Docker Compose stacks for lab and self-hosted services.
+
+## Included stacks
+
+Nothing here yet. Links are added as each stack is added.
+
+## Folder layout
+
+Put each stack in its own folder under `docker/compose/`:
+
+```text
+docker/compose/
+└── <stack-name>/
+    ├── compose.yaml
+    ├── .env.example
+    └── README.md
+```
+
+## Running a stack
+
+From inside a stack folder:
+
+```bash
+cp .env.example .env
+docker compose up -d
+docker compose logs -f
+```
+
+To update a running stack:
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+## Secrets and .env files
+
+Don't commit real `.env` files, passwords, API keys, or private keys. Commit a `.env.example` file with fake placeholder values instead. `.gitignore` already ignores `.env` and `.env.local` inside `docker/compose/`.
