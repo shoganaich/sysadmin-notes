@@ -55,11 +55,14 @@ Step-by-step procedures written for real support work, with safety checks and es
 
 ### Docker
 
-| Section | Contents |
+| Guide | Contents |
 |---|---|
-| [Docker Notes](docker/README.md) | Overview of my Docker notes, Compose stacks, and planned topics |
-| [Docker Docs](docker/docs/README.md) | Reference notes, common commands, and troubleshooting guides |
-| [Docker Compose](docker/compose/README.md) | Docker Compose stacks for lab and self-hosted services |
+| [Docker Quick Intro](docker/docs/quick-intro.md) | Short 5-minute overview of images, containers, volumes, networks, and `Dockerfile` basics |
+| [Common Docker Commands](docker/docs/common-commands.md) | Problem-based command reference: crashes, logs, networking, permissions, disk checks, updates |
+| [Docker Compose Guide](docker/docs/docker-compose-guide.md) | Converting `docker run` commands to `compose.yaml`, writing real Compose files, healthchecks, and shared networks |
+| [Backups and Restore](docker/docs/backups-and-restore.md) | Backing up bind mounts, named volumes, and live databases, moving stacks, and testing restores |
+| [Cleanup and Disk Space](docker/docs/cleanup-and-disk-space.md) | Finding what filled `/var/lib/docker`, safe `prune` reference, traps that wipe data, and capping log sizes |
+| [Docker Compose Stacks](docker/compose/README.md) | Reusable Compose stacks and folder layout |
 
 ### Scripts
 
@@ -102,6 +105,11 @@ sysadmin-notes/
 ├── docker/
 │   ├── README.md
 │   ├── docs/
+│   │   ├── quick-intro.md
+│   │   ├── common-commands.md
+│   │   ├── docker-compose-guide.md
+│   │   ├── backups-and-restore.md
+│   │   └── cleanup-and-disk-space.md
 │   └── compose/
 └── scripts/
     ├── powershell/

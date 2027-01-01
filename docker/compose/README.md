@@ -37,3 +37,9 @@ docker compose pull && docker compose up -d
 ## Secrets and .env files
 
 Don't commit real `.env` files, passwords, API keys, or private keys. Commit a `.env.example` file with fake placeholder values instead. `.gitignore` already ignores `.env` and `.env.local` inside `docker/compose/`.
+
+## Related docs
+
+- [Docker Compose Guide](../docs/docker-compose-guide.md) - Converting `docker run` commands to `compose.yaml`, writing Compose files, and daily commands
+- [Backups and Restore](../docs/backups-and-restore.md) - Backing up stacks, volumes, and databases, and moving stacks to a new server
+- [Common Docker Commands](../docs/common-commands.md) - Checking logs, crashes, networking, and permissions

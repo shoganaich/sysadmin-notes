@@ -15,6 +15,7 @@ Notes and fixes for Linux, starting with my own laptop running CachyOS (based on
 - [Git Config Scripts](../scripts/bash/git-config-scripts/) - Set up Git, SSH keys, commit signing and remotes
 - [SSH Config Scripts](../scripts/bash/ssh-config-scripts/) - Set up SSH on my PC and lock down SSH on servers
 - [gitd](../scripts/bash/gitd/) - A git front end that works with several remotes at once
+- [Docker Install](../scripts/bash/docker-install/) - Sets up Docker's repo and installs Docker Engine on Linux
 
 ## Planned
 

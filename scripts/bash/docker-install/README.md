@@ -88,3 +88,10 @@ Runs without root, network access, or changing your system. It uses `--dry-run`,
 ```bash
 ./tests/run-tests.sh
 ```
+
+## Next steps
+
+- [Docker Quick Intro](../../../docker/docs/quick-intro.md) - 5-minute overview if you're getting started
+- [Cleanup and Disk Space](../../../docker/docs/cleanup-and-disk-space.md#6-stop-disk-space-problems-from-coming-back) - Cap container log sizes in `/etc/docker/daemon.json` right after installing
+- [Docker Compose Guide](../../../docker/docs/docker-compose-guide.md) - Converting `docker run` commands and writing `compose.yaml` files
+- [Common Docker Commands](../../../docker/docs/common-commands.md) and [Backups and Restore](../../../docker/docs/backups-and-restore.md)

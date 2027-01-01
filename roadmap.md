@@ -21,7 +21,7 @@ To study a topic, use the [study prompt](study-prompt.md).
 | 7 | [Entra ID, Intune, and Microsoft 365](#7-entra-id-intune-and-microsoft-365) | 0/12 | ⏭️ Next | |
 | 8 | [Linux administration](#8-linux-administration) | 2/9 | 🟡 Started | [Git config scripts](scripts/bash/git-config-scripts/), [SSH config scripts](scripts/bash/ssh-config-scripts/), [Linux procedures](linux/procedures/) |
 | 9 | [Backups and recovery](#9-backups-and-recovery) | 0/4 | ⬜ Not started | |
-| 10 | [Docker](#10-docker) | 0/4 | ⬜ Not started | |
+| 10 | [Docker](#10-docker) | 0/4 | ⬜ Not started | [Docker docs](docker/docs/), [Docker Install](scripts/bash/docker-install/) |
 | 11 | [Monitoring](#11-monitoring) | 0/4 | ⬜ Not started | |
 | 12 | [Azure](#12-azure) | 0/5 | ⬜ Not started | |
 | 13 | [Automation: Ansible, Terraform, CI/CD](#13-automation-ansible-terraform-cicd) | 0/6 | ⬜ Not started | |
@@ -216,6 +216,8 @@ Most organizations now run hybrid: on-premises AD synced to Entra ID, with devic
 - [ ] Docker Compose
 - [ ] Deploy Nginx, Grafana, and Uptime Kuma with Compose
 - [ ] Store the Compose files in this repository (`docker/`)
+
+**Evidence:** [Docker docs](docker/docs/) ([quick intro](docker/docs/quick-intro.md), [common commands](docker/docs/common-commands.md), [Compose guide](docker/docs/docker-compose-guide.md), [backups and restore](docker/docs/backups-and-restore.md), [cleanup and disk space](docker/docs/cleanup-and-disk-space.md)), [Docker Install](scripts/bash/docker-install/)
 
 ### 11. Monitoring
 

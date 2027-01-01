@@ -4,7 +4,17 @@ Notes, guides, and Docker Compose files for running services in Docker.
 
 ## Contents
 
-- [Docs](docs/README.md) - Reference notes, commands, and troubleshooting guides
+### Docs
+
+- [Docs index](docs/README.md)
+- [Docker Quick Intro](docs/quick-intro.md) - Short 5-minute overview to get started
+- [Common Docker Commands](docs/common-commands.md) - Commands organized by problem: crashes, logs, networking, permissions, updates
+- [Docker Compose Guide](docs/docker-compose-guide.md) - Converting `docker run` to `compose.yaml`, writing real Compose files, and daily commands
+- [Backups and Restore](docs/backups-and-restore.md) - Backing up volumes, bind mounts, and databases, plus moving stacks to a new server
+- [Cleanup and Disk Space](docs/cleanup-and-disk-space.md) - Tracking down disk use, safe pruning, and log limits
+
+### Compose
+
 - [Compose](compose/README.md) - Docker Compose stacks I use and reuse
 
 ### Related scripts
@@ -15,10 +25,7 @@ Notes, guides, and Docker Compose files for running services in Docker.
 
 Topics to be written:
 
-- Images, containers, volumes, and networks
-- Docker Compose basics and patterns
 - Reverse proxy and HTTPS
-- Backing up and restoring volumes
 - Nginx, Grafana, and Uptime Kuma stacks
 
 Links are added here only once the note exists.
