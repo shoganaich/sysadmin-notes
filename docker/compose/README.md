@@ -4,8 +4,10 @@ Docker Compose stacks for lab and self-hosted services.
 
 ## Included stacks
 
-- [Checkmk](checkmk/README.md) - Checkmk 2.5 monitoring server with persistent site volume, RAM tmpfs, healthcheck, `.env` config, and optional [Telegram alerts](checkmk/telegram-notifications.md)
-- [Nginx Proxy Manager](nginx-proxy-manager/README.md) - Reverse proxy with Let's Encrypt HTTPS, locked-down admin UI, TCP/UDP Stream examples, healthcheck, and `.env` config
+| Stack | Category | Highlights |
+|---|---|---|
+| [Checkmk 2.5](checkmk/README.md) | Monitoring | Persistent site volume, synced `CMK_SITE_ID` RAM tmpfs, healthcheck, `.env` config, and optional [Telegram alerts](checkmk/telegram-notifications.md) |
+| [Nginx Proxy Manager](nginx-proxy-manager/README.md) | Reverse proxy | Pinned tag, Let's Encrypt HTTPS, localhost-only port 81 default, TCP/UDP Stream examples (Forgejo SSH, Checkmk Agent Receiver), healthcheck, and optional shared `proxy` network |
 
 ## Folder layout
 

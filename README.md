@@ -62,7 +62,15 @@ Step-by-step procedures written for real support work, with safety checks and es
 | [Docker Compose Guide](docker/docs/docker-compose-guide.md) | Converting `docker run` commands to `compose.yaml`, writing real Compose files, healthchecks, and shared networks |
 | [Backups and Restore](docker/docs/backups-and-restore.md) | Backing up bind mounts, named volumes, and live databases, moving stacks, and testing restores |
 | [Cleanup and Disk Space](docker/docs/cleanup-and-disk-space.md) | Finding what filled `/var/lib/docker`, safe `prune` reference, traps that wipe data, and capping log sizes |
-| [Docker Compose Stacks](docker/compose/README.md) | Reusable Compose stacks: [Checkmk 2.5](docker/compose/checkmk/README.md) (with [Telegram alerts](docker/compose/checkmk/telegram-notifications.md)) and [Nginx Proxy Manager](docker/compose/nginx-proxy-manager/README.md) |
+
+### Docker Compose stacks
+
+Reusable stacks under [docker/compose/](docker/compose/README.md) with `.env.example` configs, healthchecks, log limits, and UFW-safe port defaults.
+
+| Stack | Category | What's included |
+|---|---|---|
+| [Checkmk 2.5](docker/compose/checkmk/README.md) | Monitoring | Persistent site volume, synced `CMK_SITE_ID` RAM tmpfs, healthcheck, and optional [Telegram alerts](docker/compose/checkmk/telegram-notifications.md) |
+| [Nginx Proxy Manager](docker/compose/nginx-proxy-manager/README.md) | Reverse proxy | Pinned image tag, Let's Encrypt HTTPS, localhost-only admin UI default, TCP/UDP Stream examples (Forgejo SSH, Checkmk Agent Receiver), and optional shared `proxy` network |
 
 ### Scripts
 
