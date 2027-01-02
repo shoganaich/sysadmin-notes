@@ -10,7 +10,7 @@ Custom Docker Compose stack for Checkmk 2.5, based on the [official Checkmk Dock
 - **`tmpfs` path stays in sync:** changing `CMK_SITE_ID` in `.env` updates the site name, RAM `tmpfs` path, and healthcheck together.
 - **Healthcheck included:** checks `omd status` (with a 2-minute `start_period` for first-boot site creation).
 - **Log limit added:** caps JSON logs at 3 × 10 MB so logs can't fill the disk.
-- **Optional sections ready to uncomment:** Livestatus TCP, Event Console ports, mail relay, memory/CPU limits, and a shared `proxy` network.
+- **Optional sections ready to uncomment:** Livestatus TCP, Event Console ports, mail relay, Telegram bot notifications, memory/CPU limits, and a shared `proxy` network.
 
 ## Quick start
 
@@ -43,6 +43,10 @@ Sign in as `cmkadmin` with the password you set in `.env`. (If you changed `CMK_
 
 - **Direct LAN access:** set `CMK_HTTP_BIND=0.0.0.0` in `.env` and run `docker compose up -d` (keep a firewall or VPN in front).
 - **Behind a reverse proxy (recommended for HTTPS):** run `docker network create proxy` once, uncomment the `proxy` network lines in `compose.yaml`, and comment out the `5000` port line. Point your reverse proxy to `http://monitoring:5000/cmk/`.
+
+## Telegram notifications
+
+An executable Python notification script is included at [notifications/telegram](notifications/telegram) with zero external dependencies. See [Telegram Notifications for Checkmk](telegram-notifications.md) for the full setup (creating a bot, mounting the script after first boot, testing from the terminal, and configuring Checkmk 2.5 notification rules).
 
 ## Day-to-day commands
 

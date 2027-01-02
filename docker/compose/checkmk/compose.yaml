@@ -11,6 +11,10 @@ services:
       # CMK_LIVESTATUS_TCP: "on"
       # Optional: SMTP smarthost for alert emails (no auth)
       # MAIL_RELAY_HOST: ${MAIL_RELAY_HOST}
+      # Optional: Telegram bot alerts (see telegram-notifications.md)
+      # TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      # TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      # CMK_BASE_URL: ${CMK_BASE_URL:-}
     ports:
       # Web UI (container port 5000). Bound to localhost so UFW isn't bypassed.
       # Set CMK_HTTP_BIND=0.0.0.0 in .env for direct LAN access, or comment out
@@ -25,6 +29,8 @@ services:
       # - "162:162/udp"
     volumes:
       - monitoring:/omd/sites
+      # Optional: Telegram notification script (uncomment after first startup)
+      # - ./notifications/telegram:/omd/sites/${CMK_SITE_ID:-cmk}/local/share/check_mk/notifications/telegram:ro
     tmpfs:
       - /opt/omd/sites/${CMK_SITE_ID:-cmk}/tmp:uid=1000,gid=1000
     healthcheck:

@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+# Telegram Bot Notification
+# Note: Keep the two lines above at the very top.
+# Checkmk uses line 2 as the name shown in the Notification Method dropdown.
+
+import html
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+# Telegram won't accept messages longer than 4096 characters.
+# We trim long error outputs first so the rest of the alert still fits.
+MAX_OUTPUT_LEN = 2500
+MAX_MSG_LEN = 4096
+
+
+def env(name: str, default: str = "") -> str:
+    # Helper to safely read a value Checkmk passed to us and remove extra spaces.
+    return os.environ.get(name, default).strip()
+
+
+def esc(text: str) -> str:
+    # Make characters like <, >, and & safe so Telegram doesn't mistake them for HTML tags.
+    return html.escape(text, quote=False)
+
+
+def truncate(text: str, limit: int) -> str:
+    # If a text is too long, cut it off and add "…" at the end.
+    if len(text) <= limit:
+        return text
+    return text[: limit - 1] + "…"
+
+
+def main() -> int:
+    # --- 1. Get our Telegram settings ---
+    # First look at the parameters set in the Checkmk web UI.
+    # If those are empty, fall back to values from your Docker .env file.
+    bot_token = env("NOTIFY_PARAMETER_1") or env("TELEGRAM_BOT_TOKEN")
+    chat_target = env("NOTIFY_PARAMETER_2") or env("TELEGRAM_CHAT_ID")
+    # Optional: your Checkmk web address (e.g. https://checkmk.example.com) to add a clickable link.
+    base_url = (env("NOTIFY_PARAMETER_3") or env("CMK_BASE_URL")).rstrip("/")
+
+    # Stop right away if the bot token or chat ID is missing.
+    if not bot_token or not chat_target:
+        sys.stderr.write(
+            "Error: Missing Bot Token (param 1 / TELEGRAM_BOT_TOKEN) "
+            "or Chat ID (param 2 / TELEGRAM_CHAT_ID).\n"
+        )
+        return 2  # Tell Checkmk this is a setup mistake, so don't keep retrying.
+
+    # If you want to post into a specific Telegram group topic, write "chat_id:topic_id".
+    # Otherwise, just use the normal chat ID.
+    thread_id = None
+    if ":" in chat_target:
+        chat_id, raw_thread = chat_target.split(":", 1)
+        if raw_thread.isdigit():
+            thread_id = int(raw_thread)
+    else:
+        chat_id = chat_target
+
+    # --- 2. Read the alert info that Checkmk handed us ---
+    notif_type = env("NOTIFY_NOTIFICATIONTYPE", "ALERT")  # e.g. PROBLEM, RECOVERY, ACKNOWLEDGEMENT
+    what = env("NOTIFY_WHAT", "HOST")                     # Is this about a whole server (HOST) or a check (SERVICE)?
+    hostname = env("NOTIFY_HOSTNAME", "unknown-host")
+    host_addr = env("NOTIFY_HOSTADDRESS")                 # Server IP or address
+    timestamp = env("NOTIFY_SHORTDATETIME")               # When it happened
+    author = env("NOTIFY_NOTIFICATIONAUTHOR")             # Who acknowledged it or set downtime (if anyone)
+    comment = env("NOTIFY_NOTIFICATIONCOMMENT")           # The note they left (if any)
+
+    # Grab the right details and emoji depending on whether it's a service check or a host check.
+    if what == "SERVICE":
+        service = env("NOTIFY_SERVICEDESC", "unknown-service")
+        state = env("NOTIFY_SERVICESTATE", "UNKNOWN")      # Current status (OK, WARNING, CRITICAL, UNKNOWN)
+        last_state = env("NOTIFY_LASTSERVICESTATE")        # What the status was right before this
+        output = env("NOTIFY_SERVICEOUTPUT")               # The actual error or check message
+        rel_url = env("NOTIFY_SERVICEURL")                 # Link path to this service in Checkmk
+        icon = {
+            "OK": "✅",
+            "WARNING": "⚠️",
+            "CRITICAL": "🚨",
+            "UNKNOWN": "❓",
+        }.get(state, "ℹ️")
+    else:
+        service = ""
+        state = env("NOTIFY_HOSTSTATE", "UNKNOWN")         # Current server status (UP, DOWN, UNREACH)
+        last_state = env("NOTIFY_LASTHOSTSTATE")           # Previous server status
+        output = env("NOTIFY_HOSTOUTPUT")                  # Ping / host check output
+        rel_url = env("NOTIFY_HOSTURL")                    # Link path to this host in Checkmk
+        icon = {
+            "UP": "✅",
+            "DOWN": "🚨",
+            "UNREACH": "❓",
+        }.get(state, "ℹ️")
+
+    # Use a clearer emoji if someone acknowledged the alert, set downtime, or if it's flapping.
+    if notif_type.startswith("ACK"):
+        icon = "👍"
+    elif notif_type.startswith("DOWNTIME"):
+        icon = "🔧"
+    elif notif_type.startswith("FLAPPING"):
+        icon = "🔁"
+
+    # --- 3. Put the message together ---
+    # Show the change (like "OK → CRITICAL") if the status actually changed.
+    state_str = f"{last_state} → {state}" if last_state and last_state != state else state
+    # Show "server-name (10.0.0.5)" unless the name and IP are the same thing.
+    host_str = f"{hostname} ({host_addr})" if host_addr and host_addr != hostname else hostname
+
+    lines = [
+        f"{icon} <b>{esc(notif_type)} - {esc(state_str)}</b>",
+        f"<b>Host:</b> <code>{esc(host_str)}</code>",
+    ]
+    if service:
+        lines.append(f"<b>Service:</b> <code>{esc(service)}</code>")
+    if output:
+        # Put the error output in a clean monospace box and trim it if it's huge.
+        lines.append(f"<b>Output:</b>\n<pre>{esc(truncate(output, MAX_OUTPUT_LEN))}</pre>")
+    if author or comment:
+        note = f"{author}: {comment}" if author and comment else (author or comment)
+        lines.append(f"<b>Comment:</b> {esc(note)}")
+    if timestamp:
+        lines.append(f"<b>Time:</b> {esc(timestamp)}")
+    if base_url and rel_url:
+        full_url = f"{base_url}{rel_url}"
+        lines.append(f'<a href="{html.escape(full_url, quote=True)}">Open in Checkmk</a>')
+
+    # Final safety trim so the whole message stays under Telegram's limit.
+    text = truncate("\n".join(lines), MAX_MSG_LEN)
+
+    # --- 4. Send it to Telegram ---
+    payload = {
+        "chat_id": chat_id,
+        "text": text,
+        "parse_mode": "HTML",
+        "disable_web_page_preview": True,  # Keep the alert compact without link preview cards
+    }
+    if thread_id is not None:
+        payload["message_thread_id"] = thread_id
+
+    url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            if resp.status != 200:
+                sys.stderr.write(f"Telegram returned HTTP {resp.status}\n")
+                return 1  # Temporary issue: okay to retry
+    except urllib.error.HTTPError as e:
+        # Print Telegram's actual error message so you can see what went wrong in notify.log.
+        body = e.read().decode("utf-8", errors="replace")
+        sys.stderr.write(f"Telegram API error {e.code}: {body}\n")
+        # If Telegram is busy (429) or having server issues (5xx), tell Checkmk to retry (1).
+        # Otherwise it's a bad token/chat ID/request, so don't retry (2).
+        return 1 if e.code == 429 or e.code >= 500 else 2
+    except Exception as e:
+        # Network down, DNS failure, timeout, etc. (temporary issue, okay to retry).
+        sys.stderr.write(f"Could not reach Telegram: {e}\n")
+        return 1
+
+    # Everything worked.
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
