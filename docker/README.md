@@ -16,7 +16,7 @@ Notes, guides, and Docker Compose files for running services in Docker.
 ### Compose
 
 - [Compose index](compose/README.md) - Folder layout and quick start for Compose stacks
-- [Checkmk](compose/checkmk/README.md) - Custom Checkmk 2.5 monitoring stack
+- [Checkmk](compose/checkmk/README.md) - Custom Checkmk 2.5 monitoring stack with optional [Telegram notifications](compose/checkmk/telegram-notifications.md)
 - [Nginx Proxy Manager](compose/nginx-proxy-manager/README.md) - Reverse proxy stack with HTTPS, Streams, and locked-down admin UI
 
 ### Related scripts
@@ -27,7 +27,7 @@ Notes, guides, and Docker Compose files for running services in Docker.
 
 Topics to be written:
 
-- Reverse proxy and HTTPS
-- Nginx, Grafana, and Uptime Kuma stacks
+- Reverse proxy and HTTPS guide
+- Grafana and Uptime Kuma stacks
 
 Links are added here only once the note exists.

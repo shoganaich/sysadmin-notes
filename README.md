@@ -62,7 +62,7 @@ Step-by-step procedures written for real support work, with safety checks and es
 | [Docker Compose Guide](docker/docs/docker-compose-guide.md) | Converting `docker run` commands to `compose.yaml`, writing real Compose files, healthchecks, and shared networks |
 | [Backups and Restore](docker/docs/backups-and-restore.md) | Backing up bind mounts, named volumes, and live databases, moving stacks, and testing restores |
 | [Cleanup and Disk Space](docker/docs/cleanup-and-disk-space.md) | Finding what filled `/var/lib/docker`, safe `prune` reference, traps that wipe data, and capping log sizes |
-| [Docker Compose Stacks](docker/compose/README.md) | Reusable Compose stacks and folder layout |
+| [Docker Compose Stacks](docker/compose/README.md) | Reusable Compose stacks: [Checkmk 2.5](docker/compose/checkmk/README.md) (with [Telegram alerts](docker/compose/checkmk/telegram-notifications.md)) and [Nginx Proxy Manager](docker/compose/nginx-proxy-manager/README.md) |
 
 ### Scripts
 
@@ -91,6 +91,10 @@ sysadmin-notes/
 ├── roadmap.md
 ├── study-prompt.md
 ├── LICENSE
+├── .agents/
+│   ├── README.md
+│   └── skills/
+│       └── sysadmin-docs/
 ├── windows/
 │   ├── common-commands.md
 │   ├── network-port-cheatsheet.md
@@ -112,7 +116,8 @@ sysadmin-notes/
 │   │   ├── backups-and-restore.md
 │   │   └── cleanup-and-disk-space.md
 │   └── compose/
-│       └── checkmk/
+│       ├── checkmk/
+│       └── nginx-proxy-manager/
 └── scripts/
     ├── powershell/
     │   ├── servicedesk-toolkit/
@@ -216,6 +221,8 @@ These sections will be added as the content is written:
 I use AI tools in this repository and don't hide it. Commits made with AI say so and end with a `Co-authored-by` line naming the tool, and commits without that line are my own work.
 
 This marking starts with commit `8f298a6`, so earlier commits aren't labelled either way.
+
+Repository-specific Antigravity skills live in [.agents/](.agents/README.md).
 
 ---
 
