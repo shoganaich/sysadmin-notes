@@ -1,0 +1,50 @@
+services:
+  nginx-proxy-manager:
+    image: ${NPM_IMAGE:-jc21/nginx-proxy-manager:2.17.1}
+    container_name: ${NPM_CONTAINER_NAME:-nginx-proxy-manager}
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-UTC}
+      # Optional: change the SQLite database path inside the container
+      # DB_SQLITE_FILE: "/data/database.sqlite"
+      # Optional: disable IPv6 if your host doesn't have IPv6 enabled
+      # DISABLE_IPV6: "true"
+    ports:
+      # Public HTTP and HTTPS
+      - "${NPM_PUBLIC_BIND:-0.0.0.0}:80:80"
+      - "${NPM_PUBLIC_BIND:-0.0.0.0}:443:443"
+      # Admin Web UI (container port 81). Bound to localhost so UFW isn't bypassed.
+      # Set NPM_ADMIN_BIND in .env to your Tailscale/LAN IP (or 0.0.0.0) if you
+      # need direct access instead of proxying it through NPM or an SSH tunnel.
+      - "${NPM_ADMIN_BIND:-127.0.0.1}:${NPM_ADMIN_PORT:-81}:81"
+      # Optional: TCP/UDP Stream ports (also add the matching Stream in the NPM UI)
+      # Forgejo SSH
+      # - "222:222"
+      # Checkmk Agent Receiver (TLS passthrough)
+      # - "8000:8000"
+    volumes:
+      - ./data:/data
+      - ./letsencrypt:/etc/letsencrypt
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:81/api/ > /dev/null 2>&1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    # Optional resource limits
+    # mem_limit: 512m
+    # cpus: 1.0
+    # Optional: attach to a shared reverse-proxy network if other stacks run on this host
+    # (also uncomment the networks block at the bottom)
+    # networks:
+    #   - proxy
+
+# Optional: uncomment after running `docker network create proxy`
+# networks:
+#   proxy:
+#     external: true
